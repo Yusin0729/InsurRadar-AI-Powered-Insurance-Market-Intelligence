@@ -96,6 +96,17 @@ def save_active_evidence():
     st.session_state["active_evidence_id"] = st.session_state["_evidence_choice_id"]
 
 
+def find_insight(dataset, context):
+    """快照觀察與 Gemini 即時觀察分開查找；非觀察來源回傳 None。"""
+    if context["source_kind"] == "insight":
+        items = get_insights(dataset)
+    elif context["source_kind"] == "gemini_insight":
+        items = (st.session_state.get("gemini_dashboard_analysis") or {}).get("insights", [])
+    else:
+        return None
+    return next((item for item in items if item["insight_id"] == context["source_id"]), None)
+
+
 @st.dialog("原始依據檢視", width="large", on_dismiss=close_evidence_dialog)
 def evidence_dialog(dataset, context, report):
     if st.session_state.get("evidence_dialog_context") != context:
@@ -148,13 +159,12 @@ def evidence_dialog(dataset, context, report):
                 st.link_button("開啟來源網址", evidence["source_url"])
     st.divider()
     st.subheader("驗證與複核狀態")
-    insight = next((item for item in get_insights(dataset) if item["insight_id"] == context["source_id"]), None
-                   ) if context["source_kind"] == "insight" else None
+    insight = find_insight(dataset, context)
     if insight is not None:
         st.write(insight["title"])
         render_insight_review(insight, dataset)
     else:
-        if context["source_kind"] == "insight":
+        if context["source_kind"] in ("insight", "gemini_insight"):
             st.error("對應的觀察已不存在，無法確認其結論複核狀態。")
         render_source_review(dataset, context["evidence_ids"], report)
     if st.button("關閉視窗", key="evidence_close"):

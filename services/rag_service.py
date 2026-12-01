@@ -24,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from services.gemini_retry import friendly_message, with_retry
+from services.gemini_retry import RAG_TIMEOUT, friendly_message, make_client, with_retry
 from services.llm_service import DEFAULT_MODEL, clean_json_text, get_gemini_config
 from services.retriever import BaseRetriever, MockRetriever
 
@@ -197,8 +197,7 @@ def call_gemini_rag_api(
 
     if client is None:
         try:
-            from google import genai
-            client = genai.Client(api_key=api_key)
+            client = make_client(api_key, RAG_TIMEOUT)
         except Exception as err:
             raise RuntimeError(f"初始化 Google GenAI Client 失敗：{err}") from err
 

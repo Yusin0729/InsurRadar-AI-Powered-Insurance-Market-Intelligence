@@ -22,7 +22,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from services.gemini_retry import BUSY_MESSAGE, is_transient, with_retry
+from services.gemini_retry import ANALYSIS_TIMEOUT, BUSY_MESSAGE, is_transient, make_client, with_retry
 
 # 嘗試載入 .env 檔案
 load_dotenv()
@@ -149,6 +149,12 @@ def clean_json_text(text: str) -> str:
     return cleaned.strip()
 
 
+def _is_id_list(value: Any) -> bool:
+    """非空清單且每項皆為非空白字串；模型輸出不可信，先確認型別再查表。"""
+    return isinstance(value, list) and bool(value) and all(
+        isinstance(item, str) and item.strip() for item in value)
+
+
 def validate_and_sanitize_insights(
     raw_json_str: str,
     dataset: dict[str, Any],
@@ -178,8 +184,8 @@ def validate_and_sanitize_insights(
             rejected.append({"raw_item": item, "reasons": ["資料項並非物件 (dict)"]})
             continue
 
-        title = str(item.get("title", "")).strip()
-        statement = str(item.get("statement", "")).strip()
+        title, statement = (value.strip() if isinstance(value, str) else ""
+                            for value in (item.get("title"), item.get("statement")))
         product_ids = item.get("product_ids")
         evidence_ids = item.get("evidence_ids")
 
@@ -190,16 +196,17 @@ def validate_and_sanitize_insights(
             rejection_reasons.append("缺少 statement 或為空字串")
 
         # 2. 商品 ID 檢核
-        if not isinstance(product_ids, list) or not product_ids:
-            rejection_reasons.append("product_ids 必須為非空清單")
+        product_ids_ok = _is_id_list(product_ids)
+        if not product_ids_ok:
+            rejection_reasons.append("product_ids 必須為非空的字串 ID 清單")
         else:
             invalid_pids = [pid for pid in product_ids if pid not in valid_pids]
             if invalid_pids:
                 rejection_reasons.append(f"引用了不存在的商品 ID: {', '.join(invalid_pids)}")
 
         # 3. 證據 ID 檢核
-        if not isinstance(evidence_ids, list) or not evidence_ids:
-            rejection_reasons.append("evidence_ids 必須為非空清單（至少 1 個支持引用）")
+        if not _is_id_list(evidence_ids):
+            rejection_reasons.append("evidence_ids 必須為非空的字串 ID 清單（至少 1 個支持引用）")
         else:
             invalid_eids = [eid for eid in evidence_ids if eid not in valid_eids]
             if invalid_eids:
@@ -207,7 +214,7 @@ def validate_and_sanitize_insights(
 
         # 4. 數值一致性檢驗（比對陳述中提及的百分比數字）
         mentioned_percentages = re.findall(r"(\d+(?:\.\d+)?)\s*%", statement)
-        if mentioned_percentages and isinstance(product_ids, list):
+        if mentioned_percentages and product_ids_ok:
             # 收集引用商品的實際宣告利率
             actual_rates = set()
             for pid in product_ids:
@@ -234,9 +241,8 @@ def validate_and_sanitize_insights(
             continue
 
         # 5. 合格項目正規化與嚴格審查狀態賦予
-        insight_id = item.get("insight_id") or f"llm_insight_{index:03d}"
-        if not insight_id.startswith("llm_insight_"):
-            insight_id = f"llm_insight_{index:03d}"
+        # ID 一律由系統依序產生：模型可能回傳重複或非字串 ID，會使畫面元件 key 衝突。
+        insight_id = f"llm_insight_{index:03d}"
 
         sanitized_insight = {
             "insight_id": insight_id,
@@ -268,9 +274,7 @@ def call_gemini_api(
 
     if client is None:
         try:
-            from google import genai
-            from google.genai import types
-            client = genai.Client(api_key=api_key)
+            client = make_client(api_key, ANALYSIS_TIMEOUT)
         except Exception as err:
             raise LLMConfigError(f"初始化 Google GenAI Client 失敗：{err}") from err
 

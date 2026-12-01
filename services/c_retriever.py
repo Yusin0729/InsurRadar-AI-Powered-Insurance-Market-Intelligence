@@ -5,7 +5,7 @@
    因此回傳的 excerpt 一定能通過 rag_service.validate_retrieved_items 的子片段檢查。
    條款／DM 的 PDF 段落由 tools/add_pdf_evidence.py 先登記為 evidence，再一併索引。
 2. 來源欄位（標題、網址、頁碼、版本、商品關聯…）一律從快照原樣複製，不自行改寫。
-3. 文件向量依 dataset_id＋片段內容快取於 data/real/index/，Demo 現場只需嵌入使用者問題。
+3. 文件向量依 dataset_id＋片段內容＋嵌入模型快取於 data/real/index/，Demo 現場只需嵌入使用者問題。
 4. 沒有 API Key、離線（INSURRADAR_OFFLINE=1）或嵌入失敗時，自動退回關鍵字比對，
    不中斷問答；last_mode 記錄本次實際使用的模式，供 UI 顯示。
 5. 關鍵字計分與排序調整（商品、月份、問題類型加權）在 services/c_rerank.py，
@@ -22,11 +22,14 @@ import json
 import math
 import os
 from pathlib import Path
+import tempfile
+import time
 from typing import Any, Callable, Sequence
 
 import numpy as np
 
 from services.c_rerank import Reranker
+from services.gemini_retry import EMBED_DOCUMENT_TIMEOUT, EMBED_QUERY_TIMEOUT, is_transient, make_client
 from services.retriever import BaseRetriever, MockRetriever
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +41,7 @@ CHUNK_OVERLAP = 60    # 相鄰片段重疊，避免關鍵句被切斷
 EMBED_BATCH = 50
 VECTOR_WEIGHT = 0.7   # 混合分數：向量相似度權重；其餘為關鍵字分數
 MIN_SCORE = 0.35      # 低於此分數視為不相關，避免把無關原文送給模型
+INDEX_RETRY_SECONDS = 60.0  # 建索引失敗後，隔多久的提問才再試一次
 
 Embedder = Callable[[Sequence[str], str], list[list[float]]]
 
@@ -72,22 +76,14 @@ def split_excerpt(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLA
 # ---------------------------------------------------------------------------
 # 嵌入：預設使用 Gemini；測試時可注入假的 embedder
 # ---------------------------------------------------------------------------
-_TRANSIENT_MARKERS = ("429", "500", "503", "504", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "DEADLINE_EXCEEDED")
-
-
 def is_transient_error(err: Exception) -> bool:
-    """免費金鑰常見的 429（額度）、503（忙碌）等暫時性錯誤才重試；金鑰錯誤等直接失敗。"""
-    code = getattr(err, "code", None) or getattr(err, "status_code", None)
-    if isinstance(code, int):
-        return code in (429, 500, 503, 504)
-    return any(marker in str(err) for marker in _TRANSIENT_MARKERS)
+    """免費金鑰常見的 429（額度）、503（忙碌）等暫時性錯誤才重試；判斷規則與問答共用。"""
+    return is_transient(err)
 
 
 def call_with_retry(call: Callable[[], Any], *, attempts: int = 1, base_delay: float = 2.0,
                     max_delay: float = 60.0, sleep: Callable[[float], None] | None = None) -> Any:
     """暫時性錯誤時以指數退避重試；attempts＝總嘗試次數，1 表示不重試。"""
-    import time
-
     sleep = sleep or time.sleep
     for attempt in range(1, attempts + 1):
         try:
@@ -102,20 +98,22 @@ def call_with_retry(call: Callable[[], Any], *, attempts: int = 1, base_delay: f
 def gemini_embedder(api_key: str, model: str = DEFAULT_EMBED_MODEL, *, attempts: int = 1) -> Embedder:
     """attempts：每批的嘗試次數。線上問答維持 1（失敗就改關鍵字，不讓使用者久等）；
     tools/build_index.py 預先建索引時使用較多次數。"""
-    from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=api_key)
+    client = make_client(api_key, EMBED_DOCUMENT_TIMEOUT)
 
     def embed(texts: Sequence[str], task_type: str) -> list[list[float]]:
         vectors: list[list[float]] = []
+        timeout = EMBED_QUERY_TIMEOUT if task_type == "RETRIEVAL_QUERY" else EMBED_DOCUMENT_TIMEOUT
+        config = types.EmbedContentConfig(
+            task_type=task_type, http_options=types.HttpOptions(timeout=int(timeout * 1000)))
         for i in range(0, len(texts), EMBED_BATCH):
             batch = list(texts[i:i + EMBED_BATCH])
             result = call_with_retry(
                 lambda: client.models.embed_content(
                     model=model,
                     contents=batch,
-                    config=types.EmbedContentConfig(task_type=task_type),
+                    config=config,
                 ),
                 attempts=attempts,
             )
@@ -124,6 +122,7 @@ def gemini_embedder(api_key: str, model: str = DEFAULT_EMBED_MODEL, *, attempts:
             raise RuntimeError("嵌入結果筆數與輸入不符。")
         return vectors
 
+    embed.model = model  # 索引快取檔名需要知道向量由哪個模型產生
     return embed
 
 
@@ -143,6 +142,23 @@ def _normalize(matrix: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     return matrix / norms
+
+
+def _safe_name(value: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in value)
+
+
+def _write_matrix(path: Path, matrix: np.ndarray) -> None:
+    """先寫暫存檔再取代，避免中斷時留下只寫一半的索引。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            np.savez_compressed(file, vectors=matrix)
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -182,17 +198,21 @@ class HybridRetriever(BaseRetriever):
             embedder = default_embedder()
         self.embedder = embedder
         self.matrix: np.ndarray | None = None
-        self._index_tried = False  # 索引延後到第一次檢索才建立，開頁面不會呼叫 API
+        # 索引延後到第一次檢索才建立，開頁面不會呼叫 API；失敗後隔一段時間可再試。
+        self._next_index_try = 0.0
 
     def _ensure_index(self) -> None:
-        if self._index_tried or not self.embedder or not self.chunks:
+        if self.matrix is not None or not self.embedder or not self.chunks:
             return
-        self._index_tried = True
+        if time.monotonic() < self._next_index_try:
+            return
+        self._next_index_try = math.inf  # 建立期間其他提問直接用關鍵字，不重複呼叫 API
         try:
             self.matrix = self._load_or_build_matrix()
         except Exception as err:  # 建索引失敗時仍可用關鍵字檢索
             self.last_error = f"向量索引建立失敗，改用關鍵字檢索：{err}"
             self.matrix = None
+            self._next_index_try = time.monotonic() + INDEX_RETRY_SECONDS
 
     # -- 索引快取 ------------------------------------------------------------
     def _fingerprint(self) -> str:
@@ -204,21 +224,36 @@ class HybridRetriever(BaseRetriever):
     def _cache_path(self) -> Path | None:
         if self.index_dir is None or not self.dataset_id:
             return None
-        safe_id = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in self.dataset_id)
-        return Path(self.index_dir) / f"{safe_id}_{self._fingerprint()}.npz"
+        name = f"{_safe_name(self.dataset_id)}_{self._fingerprint()}"
+        # 不同模型的向量不可混用；預設模型沿用原檔名，既有索引不必重建。
+        model = getattr(self.embedder, "model", None) or DEFAULT_EMBED_MODEL
+        if model != DEFAULT_EMBED_MODEL:
+            name += f"_{_safe_name(model)}"
+        return Path(self.index_dir) / f"{name}.npz"
+
+    def _read_cached_matrix(self, path: Path) -> np.ndarray | None:
+        """讀取快取；檔案損壞或內容不符時回傳 None，由呼叫端重建。"""
+        try:
+            with path.open("rb") as file, np.load(file, allow_pickle=False) as stored:
+                matrix = stored["vectors"]
+        except Exception:  # 截斷的 npz 可能拋出 BadZipFile、zlib.error、KeyError 等
+            return None
+        valid = matrix.ndim == 2 and matrix.shape[0] == len(self.chunks) and matrix.shape[1] > 0
+        return matrix if valid and np.isfinite(matrix).all() else None
 
     def _load_or_build_matrix(self) -> np.ndarray:
         path = self._cache_path()
         if path and path.exists():
-            with np.load(path, allow_pickle=False) as stored:
-                matrix = stored["vectors"]
-            if matrix.shape[0] == len(self.chunks):
+            matrix = self._read_cached_matrix(path)
+            if matrix is not None:
                 return matrix
         vectors = self.embedder([piece for _, piece in self.chunks], "RETRIEVAL_DOCUMENT")
         matrix = _normalize(np.asarray(vectors, dtype=np.float32))
         if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(path, vectors=matrix)
+            try:
+                _write_matrix(path, matrix)
+            except OSError as err:  # 寫入快取失敗不影響本次檢索
+                self.last_error = f"向量索引無法寫入快取：{err}"
         return matrix
 
     def build_index(self) -> int:
@@ -226,7 +261,9 @@ class HybridRetriever(BaseRetriever):
         if not self.embedder:
             raise RuntimeError("沒有可用的嵌入服務（請設定 GEMINI_API_KEY 且未啟用離線模式）。")
         self.matrix = self._load_or_build_matrix()
-        self._index_tried = True
+        path = self._cache_path()
+        if path and self._read_cached_matrix(path) is None:  # 預建工具必須確認檔案可用
+            raise RuntimeError(self.last_error or "向量索引快取寫入後無法讀回。")
         return len(self.chunks)
 
     # -- 檢索 ----------------------------------------------------------------
@@ -276,6 +313,8 @@ class HybridRetriever(BaseRetriever):
 
         try:
             query_vec = np.asarray(self.embedder([query.strip()], "RETRIEVAL_QUERY")[0], dtype=np.float32)
+            if query_vec.shape != (self.matrix.shape[1],):
+                raise ValueError("問題向量與索引維度不同，請重建索引。")
         except Exception as err:
             self.last_mode = "keyword"
             self.last_error = f"問題嵌入失敗，改用關鍵字檢索：{err}"

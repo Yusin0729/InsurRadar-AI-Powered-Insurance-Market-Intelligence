@@ -36,6 +36,7 @@ def render_assistant(dataset):
         st.caption("Mock Data／模擬觀察、來源與複核紀錄，不代表真實市場結論。")
     st.caption("展示完整快照，不套用競品比較或市場情報篩選。")
     res = st.session_state.get("gemini_dashboard_analysis")
+    insight_source_kind = "insight"
     has_gemini = bool(res and res.get("status") == "success" and res.get("insights"))
     if has_gemini:
         source_mode = st.radio(
@@ -47,6 +48,8 @@ def render_assistant(dataset):
             key="assistant_insight_source_mode",
         )
         insights = res["insights"] if source_mode == "gemini" else get_insights(dataset)
+        if source_mode == "gemini":
+            insight_source_kind = "gemini_insight"  # 證據視窗依此到即時分析結果查找觀察
     else:
         insights = get_insights(dataset)
     investigations = get_investigations(dataset)
@@ -65,7 +68,7 @@ def render_assistant(dataset):
                     st.caption("關聯商品 ID：" + ("、".join(insight["product_ids"]) or "全域觀察"))
                     st.caption("引用證據 ID：" + ("、".join(insight["evidence_ids"]) or "未提供引用"))
                 render_insight_review(insight, dataset)
-                evidence_button(dataset, insight["evidence_ids"], source_kind="insight",
+                evidence_button(dataset, insight["evidence_ids"], source_kind=insight_source_kind,
                                 source_id=insight["insight_id"], label="檢視觀察證據")
         st.subheader("待追查事項")
         if not investigations:

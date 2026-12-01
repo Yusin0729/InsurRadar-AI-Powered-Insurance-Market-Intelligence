@@ -8,8 +8,8 @@ from services.c_integration import describe_mode, get_retriever
 from services.data_service import get_insights, get_investigations
 from services.demo_cache import answer_with_demo_cache
 from services.rag_service import answer_rag_query
-from ui.dashboard import PRIORITY_LABELS, STATUS_LABELS
-from ui.evidence import evidence_button, render_insight_review
+from ui.cards import render_insight_card, render_investigations
+from ui.evidence import evidence_button
 
 TAIPEI = timezone(timedelta(hours=8))  # 台灣無日光節約，固定 UTC+8
 
@@ -22,7 +22,7 @@ def cache_label(msg):
     except (TypeError, ValueError):
         created = created or "時間未知"
     model = f"，模型 {msg['cache_model']}" if msg.get("cache_model") else ""
-    reason = ("即時 Gemini 服務忙碌，改顯示同一快照、同一題目的" if msg.get("cache_reason") == "fallback"
+    reason = ("即時 Gemini 服務忙碌或無法連線，改顯示同一快照、同一題目的" if msg.get("cache_reason") == "fallback"
               else "Demo 快取模式：顯示同一快照、同一題目的")
     return f"🗂️ 快取回答（預先產生於 {created}（台北時間）{model}）｜{reason}預存回答，非本次即時生成。"
 
@@ -31,7 +31,7 @@ def render_assistant(dataset):
     st.caption("INSURRADAR / AI & RAG")
     st.title("AI 分析與 RAG 助手")
     source_note = "Mock 表示來源為模擬資料。" if dataset["data_mode"] == "mock" else "來源為目前真實資料快照，數值須以原始文件為準。"
-    st.info(f"問答會檢索目前快照並呼叫 Gemini；{source_note}引用檢查只確認來源可追溯，不代表語意支持性或人工複核已通過。每次問題獨立檢索，不解析前文指代。")
+    st.info(f"問答會檢索目前快照並呼叫 Gemini；{source_note}引用與內容檢查只確認來源可追溯，不代表語意支持性或人工複核已通過。每次問題獨立檢索，不解析前文指代。")
     if dataset["data_mode"] == "mock":
         st.caption("Mock Data／模擬觀察、來源與複核紀錄，不代表真實市場結論。")
     st.caption("展示完整快照，不套用競品比較或市場情報篩選。")
@@ -60,34 +60,9 @@ def render_assistant(dataset):
         if not insights:
             st.info("目前沒有觀察資料。")
         for insight in insights:
-            with st.container(border=True, key=f"insight_card_{insight['insight_id']}"):
-                st.write(f"**{insight['title']}**")
-                st.write(insight["statement"])
-                with st.expander("觀察追溯資訊"):
-                    st.caption(f"觀察 ID：{insight['insight_id']}")
-                    st.caption("關聯商品 ID：" + ("、".join(insight["product_ids"]) or "全域觀察"))
-                    st.caption("引用證據 ID：" + ("、".join(insight["evidence_ids"]) or "未提供引用"))
-                render_insight_review(insight, dataset)
-                evidence_button(dataset, insight["evidence_ids"], source_kind=insight_source_kind,
-                                source_id=insight["insight_id"], label="檢視觀察證據")
+            render_insight_card(dataset, insight, source_kind=insight_source_kind)
         st.subheader("待追查事項")
-        if not investigations:
-            st.info("目前沒有待追查事項。")
-        priorities = {"high": 0, "medium": 1, "low": 2}
-        for item in sorted(investigations, key=lambda value: (
-            value["status"] == "resolved", priorities[value["priority"]]
-        )):
-            with st.container(border=True, key=f"investigation_card_{item['investigation_id']}"):
-                st.write(f"**{item['title']}**")
-                st.caption(f"{item['investigation_id']}｜優先級：{PRIORITY_LABELS[item['priority']]}｜"
-                           f"{STATUS_LABELS[item['status']]}")
-                st.write(item["reason"])
-                st.caption("關聯商品 ID：" + ("、".join(item["product_ids"]) or "未提供商品關聯"))
-                st.caption("待補欄位：" + ("、".join(item["missing_fields"]) or "未列出"))
-                st.write("建議處理：" + item["suggested_action"])
-                st.caption("引用證據 ID：" + ("、".join(item["evidence_ids"]) or "未提供引用"))
-                evidence_button(dataset, item["evidence_ids"], source_kind="investigation",
-                                source_id=item["investigation_id"], label="檢視待查證據")
+        render_investigations(dataset, investigations, detailed=True)
     with right:
         st.subheader("AI 智慧問答 (RAG)")
         st.caption("支援自然語言提問，由 Retriever 檢索相關依據片段，Gemini 生成附可追溯引用的解答。")
@@ -128,7 +103,7 @@ def render_assistant(dataset):
                 else:
                     status = msg.get("status", "success")
                     if status == "validation_failed":
-                        st.error(f"⚠️ 回答未通過引用驗證：{msg.get('error_message')}")
+                        st.error(f"⚠️ 回答未通過引用或內容檢查：{msg.get('error_message')}")
                     elif status == "error":
                         st.error(msg["content"])
                     else:
@@ -136,7 +111,7 @@ def render_assistant(dataset):
                         if msg.get("from_cache"):
                             st.caption(cache_label(msg))
                         if status == "success":
-                            st.caption("Gemini 生成回答｜引用存在及檢索範圍檢查通過；語意支持性未驗證，AI 結論待人工複核。")
+                            st.caption("Gemini 生成回答｜引用存在、檢索範圍、數值出處與用語檢查通過；語意支持性未驗證，AI 結論待人工複核。")
                         if msg.get("is_mock"):
                             st.caption("模擬資料回答：依據 Mock 快照檢索結果生成，未經真實市場投保驗證。")
                         citations = msg.get("citations", [])

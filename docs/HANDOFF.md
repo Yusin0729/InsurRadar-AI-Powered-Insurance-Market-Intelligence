@@ -1,13 +1,23 @@
+# InsurRadar 交接更新（2026-12-01）
+
+本節優先於下方 11/5 紀錄；人工校對流程見 `docs/C_DATA_GUIDE.md` 四之九。
+
+- **斷線與逾時**（`services/gemini_retry.py`）：RAG 30 秒、AI 分析 90 秒、問題嵌入 15 秒、建索引 60 秒；暫時性錯誤最多重試 2 次，斷線不重試。問答失敗可退回 Demo 快取。檢索器的 `last_mode`／`last_error` 唯讀且依執行緒保存。
+- **內容檢查**（`services/answer_checks.py`）：數值出處、商品歸屬、禁用字詞、宣告利率不得說成保證；即時回答與 Demo 快取共用，未通過為 `validation_failed`，畫面與報告都不顯示模型文字。只缺非保證註記時補註。已知限制：問答不核對「利率與月份是否同一筆」，歸屬不明的句子不判斷，仍須人工複核。
+- **快照快取**（`ui/snapshot.py`）：以路徑、修改時間、大小為鍵；每次取得獨立副本，失敗不快取也不退回其他快照。
+- **篩選**：比較條件元件只在競品比較庫出現，由 `app.py` 入口建立，順序固定為 `st.navigation` → `sync_filter_state` → `render_sidebar_filters` → `page.run()`；其他頁由 `_filter_store` 保留值供報告使用，換快照時還原預設。
+- **畫面**：`ui/cards.py` 共用卡片；`ui/rates.py` 利率走勢與月異動（證據視窗 source_kind 為 `rate_change`）；無新聞時市場情報頁與總覽改列宣告利率異動；頁首提示改為分類筆數。
+
 # InsurRadar Demo 準備交接（D 組，2026-11-05）
 
-本節為最新狀態，優先於下方 E3／E2 紀錄。功能已凍結，只做修錯與 Demo 準備。
+功能狀態以上一節為準，本節優先於下方 E3／E2 紀錄。功能已凍結，只做修錯與 Demo 準備。
 
 ## Demo 問答快取（services/demo_cache.py）
 
 - 目的：免費 Gemini 金鑰現場可能回 503／429，快取讓預定的 Demo 題目不必依賴即時 API。
 - 產生：`INSURRADAR_DATASET_PATH=data/real/dataset.json python -m tools.build_demo_cache`。對每題呼叫真實 `answer_rag_query`（C 組檢索器＋Gemini），只寫入 status 為 success／insufficient_data 且通過引用驗證的結果；其他狀態不寫入並列為「無結果」。已有快取的題目略過，加 `--refresh` 重新產生。
 - 快取檔：`data/real/demo_cache/demo_answers.json`（`data/real` 已被 .gitignore 排除，不會上傳）。每筆含 dataset_id、question、answer、citations、retrieved_evidence、created_at、model。
-- 使用時機：(1) 即時呼叫因暫時性錯誤（503／429／500／504）失敗時自動改用；(2) `INSURRADAR_DEMO_CACHE=1` 時優先使用，命中就不呼叫 API（未命中照常即時呼叫）。
+- 使用時機：(1) 即時呼叫因暫時性錯誤（503／429／500／504、逾時）或斷線失敗時自動改用；(2) `INSURRADAR_DEMO_CACHE=1` 時優先使用，命中就不呼叫 API（未命中照常即時呼叫）。
 - 安全規則：題目須完全相同（只忽略前後與連續空白），dataset_id 須相同，不跨快照；取出時重新檢查引用存在、檢索片段仍是目前快照原文子片段，不符就當作沒有快取。畫面以「🗂️ 快取回答（預先產生於 …（台北時間），模型 …）」標示，Markdown 報告另列「回答來源：Demo 快取回答」。引用仍可開啟證據彈窗。
 - 2026-11-05 實際產生（real_2026_11_05_v4，gemini-3.5-flash-lite），8 題皆一次成功：美利大運宣告利率（4.35%）、南山美滿臻愛最新一期宣告利率（4.30%）、超美利宣告利率（4.20%）、6 年期繳費方案、投保年齡限制、超美利第 10 年末保證解約金（305,291.60）為 success；南山美滿臻愛保單貸款利率、哪一家最好？為 insufficient_data。數字與引用 ID 已初步對照證據原文一致，請 C 組再逐筆核對。避開「富邦美利大運 6 年期的預定利率」（C 標記）。
 - Q2「哪些保險商品提供 6 年期繳費方案？」11/5 晚重產 4 次（間隔 40 秒）：3 次通過驗證但都含「增值回饋分享金為2.25％」（檢索到的富邦 6 年期依據只有 E16，原文本身就是這句），第 4 次 503。無符合條件的結果，保留舊快取，舊快取同樣含這句。要根治需修正 E16 或補一筆富邦繳費年期證據（B15，C 組資料），之後再用 `--refresh` 重產。Demo 時這題（也是快速範例第 2 顆按鈕）請由講者說明 2.25% 是增值回饋分享金、非保證，或改問其他題。
@@ -16,7 +26,7 @@
 ## 真實模式畫面
 
 - AI 助手頁說明文字改為依模式顯示；真實快照下四頁、證據彈窗、報告匯出皆無 Mock／模擬字樣與例外（`tests/test_app.py` 的 RealModeAppTests，本機有 data/real/dataset.json 時才執行）。
-- Demo 時避免：市場情報追蹤頁（真實快照無新聞，頁面為空）、頁首「資料待補／複核提示（457 項）」展開區（真實快照的待補／複核提示很多，屬誠實揭露但不適合現場逐項展示）。
+- Demo 時避免：市場情報追蹤頁（真實快照無新聞；2026-12-01 起改列利率走勢與月異動）。頁首「資料待補／複核提示」2026-12-01 起只列分類筆數，可展開。
 
 ## D 複核 C 代改（11/5）
 
@@ -163,7 +173,6 @@ U 色票是專案自訂設計方向，非官方品牌色碼或官方網站宣稱
 │  ├─ market.py
 │  ├─ assistant.py
 │  ├─ evidence.py
-│  ├─ placeholders.py
 │  └─ styles.css
 ├─ tests/test_app.py
 └─ REFERENCES/stitch_insurradar/
@@ -184,7 +193,6 @@ U 色票是專案自訂設計方向，非官方品牌色碼或官方網站宣稱
 | `ui/market.py` | `filtered_news()`、`render_market_filters()`、`render_market_card()`、`render_market()`：服務篩選後再比對摘要關鍵字 |
 | `ui/assistant.py` | `render_assistant()`：完整快照觀察／待查及既有觀察原文的靜態問答；`save_assistant_example()` 保存選取 |
 | `ui/evidence.py` | 證據按鈕、四類狀態呈現、單一視窗與 fragment 切換，詳見第 5 節 |
-| `ui/placeholders.py` | 舊模組名稱轉接；正式導覽直接使用 market／assistant |
 | 主題／CSS | `.streamlit/config.toml` 為主；`render_shell()` 以 `st.html(Path(...))` 載入 `ui/styles.css` |
 
 在專案根目錄啟動（以下是接手後可用的指令，本次未執行）：

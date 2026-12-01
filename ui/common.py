@@ -1,16 +1,18 @@
 """共用資料載入、側邊欄與篩選狀態；外部套件：streamlit。"""
 
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
-import warnings
+import re
 
 import streamlit as st
 
 from services.data_service import (
-    DatasetLoadError, DatasetWarning, get_declared_rates, get_products, load_dataset,
+    DatasetLoadError, get_declared_rates, get_products, load_dataset,
 )
 from services.c_integration import get_dataset_path
 from ui.evidence import close_evidence_dialog
+from ui.snapshot import load_snapshot
 
 
 FILTER_DEFAULTS = {
@@ -20,6 +22,18 @@ FILTER_DEFAULTS = {
     "filter_issue_age": 30,
     "filter_keyword": "",
     "filter_period_month": None,
+}
+
+# 待補／複核分類代碼的中文名稱；未知代碼原樣顯示，不漏計。
+NOTICE_LABELS = {
+    "evidence_incomplete": "證據欄位待補（來源日期、版本、頁碼等）",
+    "rate_provenance_incomplete": "利率生效起日或來源證據待補",
+    "rate_missing_value": "宣告利率數值缺漏",
+    "eligibility_incomplete": "投保年齡資料不足",
+    "product_without_evidence": "商品來源證據待補",
+    "news_date_missing": "新聞發布日期缺漏",
+    "insight_evidence_incomplete": "觀察引用的證據不完整",
+    "conclusion_unreviewed": "觀察結論尚未人工複核",
 }
 
 # 原生 st.logo 會顯示於導覽上方；SVG 僅包含固定品牌圖文，不載入外部素材。
@@ -36,20 +50,16 @@ SIDEBAR_BRAND = """<svg xmlns="http://www.w3.org/2000/svg" width="238" height="5
 
 
 def load_app_dataset():
-    """僅經由既有服務載入及驗證；錯誤時停止，不降級為其他快照。
+    """僅經由既有服務載入及驗證；檔案未變更時使用快取，錯誤時停止，不降級為其他快照。
 
     INSURRADAR_DATASET_PATH 有值時載入該快照（C 組真實資料），否則為預設 Mock。
     """
     try:
-        with warnings.catch_warnings(record=True) as captured:
-            warnings.simplefilter("always", DatasetWarning)
-            dataset = load_dataset(get_dataset_path())
+        return load_snapshot(get_dataset_path(), load_dataset)
     except DatasetLoadError as error:
         st.error("資料快照無法載入，請檢查資料檔與驗證結果。")
         st.code(str(error), language=None)
         st.stop()
-    notices = [str(item.message) for item in captured if issubclass(item.category, DatasetWarning)]
-    return dataset, notices
 
 
 def format_term(value):
@@ -66,6 +76,30 @@ def reset_filters():
     st.session_state.pop("_comparison_product_ids", None)
 
 
+def summarize_notices(notices):
+    """由資料服務提示文字解析「code×筆數」；回傳（分類筆數, 無法解析的原文）。"""
+    counts, others = Counter(), []
+    for notice in notices:
+        found = re.findall(r"([a-z_]+)×([0-9]+)", notice)
+        for code, number in found:
+            counts[code] += int(number)
+        if not found:
+            others.append(notice)
+    return counts, others
+
+
+def render_notices(notices):
+    """分類統計；無法解析的提示保留原文並各計一項。"""
+    counts, others = summarize_notices(notices)
+    with st.expander(f"資料待補／複核提示（{sum(counts.values()) + len(others)} 項）"):
+        if counts:
+            st.table([{"分類": NOTICE_LABELS.get(code, code), "筆數": number}
+                      for code, number in counts.most_common()], hide_index=True)
+            st.caption("依資料驗證結果逐筆統計；待補欄位保留空白，不填猜測值。")
+        for notice in others:
+            st.write(notice)
+
+
 def render_shell(dataset, notices):
     """所有主頁共用的品牌、Mock 標示與快照基準時間。"""
     st.html(Path(__file__).with_name("styles.css"))
@@ -78,7 +112,7 @@ def render_shell(dataset, notices):
         st.session_state.pop("report_prepared", None)
         # 1D 狀態只在快照變更時失效；一般切頁及開關彈窗均保留。
         for key in list(st.session_state):
-            if key.startswith(("market_", "_market_", "assistant_", "_assistant_")):
+            if key.startswith(("market_", "_market_", "assistant_", "_assistant_", "comparison_rate_")):
                 st.session_state.pop(key, None)
         st.session_state["active_dataset_id"] = dataset["dataset_id"]
     with st.sidebar:
@@ -97,19 +131,34 @@ def render_shell(dataset, notices):
         else:
             st.info("目前載入真實資料快照；資料完整性不代表已人工確認結論。")
     if notices:
-        with issues.expander(f"資料待補／複核提示（{len(notices)} 項）"):
-            for notice in notices:
-                st.write(notice)
+        with issues:
+            render_notices(notices)
 
 
-
-def render_sidebar_filters(dataset):
+def filter_options(dataset):
     products = get_products(dataset)
     companies = {item["company_id"]: item["company_name"] for item in products}
     terms = sorted({rule["payment_term_years"] for item in products for rule in item["eligibility_rules"]})
     months = sorted({item["period_month"] for item in get_declared_rates(dataset)}, reverse=True)
+    return companies, terms, months
+
+
+def sync_filter_state(dataset, *, widgets_rendered):
+    """每頁建立元件前呼叫：保留或還原篩選值，並備份最新值。
+
+    filter_* 同時是元件 key，元件未渲染時 Streamlit 會清除；其他頁重新指派可
+    避免清除，_filter_store（不屬於任何元件）則作為中斷或 fragment 重跑時的備援。
+    回到競品比較庫的第一次執行也須指派，否則瀏覽器新建的元件會顯示預設值；
+    之後不再指派，避免蓋掉使用者正在輸入的內容。
+    變更都會先經過本函式備份，因此只在 key 不存在時還原，不會覆蓋使用者剛輸入
+    或「重設篩選」寫入的值。
+    """
+    companies, terms, months = filter_options(dataset)
+    store = st.session_state.get("_filter_store", {})
     for key, value in FILTER_DEFAULTS.items():
-        st.session_state.setdefault(key, list(value) if isinstance(value, list) else value)
+        if key not in st.session_state:
+            value = store.get(key, value)
+            st.session_state[key] = list(value) if isinstance(value, list) else value
     st.session_state["filter_company_ids"] = [
         value for value in st.session_state["filter_company_ids"] if value in companies
     ]
@@ -117,8 +166,20 @@ def render_sidebar_filters(dataset):
         st.session_state["filter_payment_term_years"] = None
     if st.session_state["filter_period_month"] not in months:
         st.session_state["filter_period_month"] = months[0] if months else None
+    values = {key: st.session_state[key] for key in FILTER_DEFAULTS}
+    st.session_state["_filter_store"] = values
+    if not widgets_rendered or not st.session_state.get("_filter_widgets_active"):
+        for key, value in values.items():
+            st.session_state[key] = value
+    if not widgets_rendered:
+        st.session_state["_filter_widgets_active"] = False
+
+
+def render_sidebar_filters(dataset):
+    """只在競品比較庫由入口呼叫；狀態已由 sync_filter_state 準備。"""
+    companies, terms, months = filter_options(dataset)
     with st.sidebar.expander("比較條件", expanded=True):
-        st.caption("條件僅套用於競品比較庫；總覽與助手顯示完整快照，市場情報使用頁內獨立篩選。")
+        st.caption("條件套用於競品比較庫與報告匯出；切換頁面後仍保留。總覽、市場情報與助手不受影響。")
         st.multiselect("保險公司", list(companies), format_func=companies.get,
                        key="filter_company_ids", placeholder="不限公司（可複選）",
                        help="未選公司表示不限公司。")
@@ -134,6 +195,7 @@ def render_sidebar_filters(dataset):
                      disabled=not months)
         st.button("重設篩選", on_click=reset_filters, width="stretch")
         st.caption("年齡與年期須命中同一條投保規則；僅供初步篩選，仍須核對其他承保條件。")
+    st.session_state["_filter_widgets_active"] = True
 
 
 def get_filtered_products(dataset):

@@ -30,10 +30,19 @@ def report_state(state):
     return deepcopy(defaults)
 
 
-def report_fingerprint(dataset, state):
-    payload = json.dumps([dataset, report_state(state)], ensure_ascii=False,
-                         sort_keys=True, default=str)
+def _digest(value):
+    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def snapshot_digest(dataset):
+    """快照內容雜湊；UI 於載入快照時計算一次並重複使用。"""
+    return _digest(dataset)
+
+
+def report_fingerprint(dataset, state, content_digest=None):
+    """快照內容與匯出狀態的指紋；未提供已算好的內容雜湊時即時計算。"""
+    return _digest([dataset["dataset_id"], content_digest or snapshot_digest(dataset), report_state(state)])
 
 
 def text_block(value):
@@ -183,7 +192,7 @@ def build_markdown_report(dataset, state, *, generated_at):
             continue
         if msg.get("status") != "success":
             field("問題", question.get("content"))
-            field("回答狀態", "資料不足／生成失敗／引用未通過；不收錄模型結論。")
+            field("回答狀態", "資料不足／生成失敗／引用或內容檢查未通過；不收錄模型結論。")
             continue
         citations, retrieved = msg.get("citations"), msg.get("retrieved_evidence")
         valid = references(citations) and isinstance(retrieved, list) and bool(retrieved)
@@ -218,7 +227,7 @@ def build_markdown_report(dataset, state, *, generated_at):
         if msg.get("from_cache"):
             field("回答來源", "Demo 快取回答（預先產生，非本次即時生成）")
         field("回答", msg.get("content"))
-        lines.append("引用存在與檢索範圍檢查通過；語意支持性未驗證，結論待人工複核。\n")
+        lines.append("引用存在、檢索範圍、數值出處與用語檢查通過；語意支持性未驗證，結論待人工複核。\n")
         cite(citations)
 
     lines.append("## 市場情報摘要\n")

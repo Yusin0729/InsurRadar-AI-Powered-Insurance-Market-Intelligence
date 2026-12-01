@@ -8,11 +8,11 @@ import streamlit as st
 
 from services.data_service import get_insights, get_investigations, get_news, get_products
 from services.llm_service import get_gemini_config, run_ai_analysis
-from ui.evidence import evidence_button, render_insight_review
+from ui.cards import render_insight_card, render_investigations
+from ui.evidence import evidence_button
+from ui.rates import render_rate_summary
 
 
-PRIORITY_LABELS = {"high": "高", "medium": "中", "low": "低"}
-STATUS_LABELS = {"open": "待處理", "in_review": "複核中", "resolved": "已結案"}
 CATEGORY_LABELS = {"regulatory": "監理", "product": "商品", "interest_rate": "利率", "market": "市場"}
 
 
@@ -60,7 +60,7 @@ def render_dashboard(dataset):
     st.caption("INSURRADAR / OVERVIEW")
     st.title("總覽儀表板")
     st.write("保險市場競品情報總覽")
-    st.info("統計範圍：完整資料快照；不受側邊欄競品比較條件影響。未結案包含待處理與複核中事項。")
+    st.info("統計範圍：完整資料快照；不受競品比較庫篩選條件影響。未結案包含待處理與複核中事項。")
     st.caption(f"資料基準：{dataset['as_of']}｜資料集：{dataset['dataset_id']}")
     with st.container(key="kpis"):
         for column, (label, value) in zip(st.columns(4), data["kpis"].items()):
@@ -68,6 +68,10 @@ def render_dashboard(dataset):
     with st.container(key="dashboard_layout"):
         main, side = st.columns([2, 1], gap="large")
     with main:
+        if not data["news"]:
+            st.subheader("宣告利率異動摘要")
+            st.info("目前沒有市場情報；以下依快照宣告利率列出月異動，不是新聞。")
+            render_rate_summary(dataset)
         st.subheader("AI 重點觀察")
         mode = st.radio(
             "觀察來源模式",
@@ -82,18 +86,9 @@ def render_dashboard(dataset):
             st.caption("Mock／預先撰寫的模擬觀察；未呼叫 LLM。" if dataset["data_mode"] == "mock"
                        else "快照中既有的觀察；未呼叫 LLM。")
             if not data["insights"]:
-                st.info("目前沒有觀察資料。")
+                st.info("目前沒有觀察資料；可切換上方「Gemini 智慧分析」產生。")
             for insight in data["insights"]:
-                with st.container(border=True, key=f"insight_card_{insight['insight_id']}"):
-                    st.write(f"**{insight['title']}**")
-                    st.write(insight["statement"])
-                    with st.expander("觀察追溯資訊"):
-                        st.caption(f"觀察 ID：{insight['insight_id']}")
-                        st.caption("關聯商品 ID：" + ("、".join(insight["product_ids"]) or "全域觀察"))
-                        st.caption("引用證據 ID：" + ("、".join(insight["evidence_ids"]) or "未提供引用"))
-                    render_insight_review(insight, dataset)
-                    evidence_button(dataset, insight["evidence_ids"], source_kind="insight",
-                                    source_id=insight["insight_id"], label="檢視觀察證據")
+                render_insight_card(dataset, insight)
         else:
             res = st.session_state.get("gemini_dashboard_analysis")
             cfg = get_gemini_config()
@@ -124,17 +119,7 @@ def render_dashboard(dataset):
                 if not llm_insights:
                     st.info("AI 分析未產生有效觀察項目。")
                 for insight in llm_insights:
-                    with st.container(border=True, key=f"gemini_card_{insight['insight_id']}"):
-                        st.write(f"**{insight['title']}**")
-                        st.write(insight["statement"])
-                        with st.expander("觀察追溯資訊"):
-                            st.caption(f"觀察 ID：{insight['insight_id']}（AI 即時分析產出）")
-                            st.caption("關聯商品 ID：" + ("、".join(insight["product_ids"]) or "全域觀察"))
-                            st.caption("引用證據 ID：" + ("、".join(insight["evidence_ids"]) or "未提供引用"))
-                            st.caption(f"生成模式：{insight['generation_mode']}｜資料性質：{'模擬資料分析' if insight['is_mock'] else '真實資料分析'}")
-                        render_insight_review(insight, dataset)
-                        evidence_button(dataset, insight["evidence_ids"], source_kind="gemini_insight",
-                                        source_id=insight["insight_id"], label="檢視觀察證據")
+                    render_insight_card(dataset, insight, source_kind="gemini_insight", card_key="gemini_card")
             elif res.get("status") == "insufficient_data":
                 st.warning(f"資料不足：{res.get('error_message')}")
             else:
@@ -144,11 +129,10 @@ def render_dashboard(dataset):
                         for rej in res["rejected_insights"]:
                             st.caption(f"原因：{', '.join(rej['reasons'])}")
                             st.code(json.dumps(rej["raw_item"], ensure_ascii=False, indent=2), language="json")
-        st.subheader("最新市場情報摘要")
-        st.caption("呈現快照中既有摘要，未執行新聞分析。")
         dated, undated = ordered_news(data["news"])
-        if not data["news"]:
-            st.info("目前沒有市場情報。")
+        if data["news"]:
+            st.subheader("最新市場情報摘要")
+            st.caption("呈現快照中既有摘要，未執行新聞分析。")
         for item in dated[:5]:
             render_news_item(dataset, item)
         if undated:
@@ -163,17 +147,4 @@ def render_dashboard(dataset):
         else:
             st.info("目前沒有商品與公司資料。")
         st.subheader("待追查事項")
-        if not data["investigations"]:
-            st.info("目前沒有待追查事項。")
-        priority_order = {"high": 0, "medium": 1, "low": 2}
-        for item in sorted(data["investigations"], key=lambda value: (
-            value["status"] == "resolved", priority_order[value["priority"]]
-        )):
-            with st.container(border=True, key=f"investigation_card_{item['investigation_id']}"):
-                st.write(f"**{item['title']}**")
-                st.caption(f"優先級：{PRIORITY_LABELS[item['priority']]}｜{STATUS_LABELS[item['status']]}")
-                st.write(item["reason"])
-                st.caption("待補欄位：" + ("、".join(item["missing_fields"]) or "未列出"))
-                st.write("建議處理：" + item["suggested_action"])
-                evidence_button(dataset, item["evidence_ids"], source_kind="investigation",
-                                source_id=item["investigation_id"], label="檢視待查證據")
+        render_investigations(dataset, data["investigations"])

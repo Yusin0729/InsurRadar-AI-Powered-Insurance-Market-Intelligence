@@ -8,6 +8,8 @@
    - 檢核幽靈引用（是否存在於資料集）。
    - 檢核越界引用（是否屬於本次檢索結果）。
    - 檢核必要引用缺失（肯定結論必須具備有效引用，違者整筆標記為驗證失敗）。
+   - 檢核內容（services/answer_checks.py）：數值須出自被引用證據、禁用字詞、不得把宣告利率說成保證；
+     只缺「非保證，可能調整」註記時由程式補上固定註記，不攔截、不改動數字與原句。
 5. 確保回答不擅自偽造人工複核標記，妥善隔離模擬資料。
 
 外部套件：
@@ -24,6 +26,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from services.answer_checks import answer_issues, ensure_rate_note
+from services.c_rerank import QueryProfile, product_aliases
 from services.gemini_retry import RAG_TIMEOUT, friendly_message, make_client, with_retry
 from services.llm_service import DEFAULT_MODEL, clean_json_text, get_gemini_config
 from services.retriever import BaseRetriever, MockRetriever
@@ -31,6 +35,18 @@ from services.retriever import BaseRetriever, MockRetriever
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAG_PROMPT_PATH = PROJECT_ROOT / "prompts" / "rag_qa.txt"
 INSUFFICIENT_ANSWER = "目前未檢索到足夠依據，無法確認此問題的答案。請補充商品名稱或查詢條件。"
+DEFAULT_TOP_K = 3
+MAX_TOP_K = 8  # 跨商品題的檢索上限，避免商品很多時送出過長的上下文
+_AUTO_TOP_K = object()  # 未指定 top_k 的標記；None 仍視為無效輸入
+
+
+def choose_top_k(query: str, dataset: dict[str, Any]) -> int:
+    """跨商品題依題目涵蓋的商品數放寬檢索筆數；單一商品題與 3 家以內維持預設 3 筆。"""
+    aliases = product_aliases(dataset)
+    profile = QueryProfile(query, aliases)
+    if not profile.multi_product:
+        return DEFAULT_TOP_K
+    return min(max(DEFAULT_TOP_K, len(profile.products or aliases)), MAX_TOP_K)
 
 
 def validate_retrieved_items(items, dataset, top_k):
@@ -121,8 +137,12 @@ def validate_rag_response(
     raw_response: str,
     retrieved_evidence_ids: set[str],
     dataset: dict[str, Any],
+    query: str = "",
 ) -> tuple[bool, dict[str, Any], str | None]:
-    """嚴格檢驗 RAG 回應的 JSON 結構、引用邊界與結論支持性。
+    """嚴格檢驗 RAG 回應的 JSON 結構、引用邊界、數值出處與用語。
+
+    數值以被引用證據在快照中的完整原文（含章節、標題、版本、來源日期）與對應的結構化
+    利率／投保規則比對；檢索片段必為該原文的子片段，不需另外傳入。query 供辨識題目自帶的數字。
 
     回傳：
         (verification_passed, parsed_data, failure_reason)
@@ -175,6 +195,13 @@ def validate_rag_response(
         # 若宣稱依據不足，citations 應為空
         if citations:
             return False, data, "回答標註依據不足 (has_sufficient_evidence=False)，卻同時輸出了引用依據，邏輯衝突，判定為驗證失敗。"
+
+    # 4. 內容檢查：依據不足時只顯示固定文案，不會採用模型文字，故不需檢查
+    if has_sufficient:
+        issues = answer_issues(answer, dataset, citations, query)
+        if issues:
+            return False, data, "；".join(issues) + "，整則回答判定為驗證失敗。"
+        answer = ensure_rate_note(answer)
 
     sanitized = {
         "answer": answer if has_sufficient else INSUFFICIENT_ANSWER,
@@ -230,18 +257,23 @@ def answer_rag_query(
     model: str | None = None,
     client: Any = None,
     mock_llm_response: str | None = None,
-    top_k: int = 3,
+    top_k: Any = _AUTO_TOP_K,
 ) -> dict[str, Any]:
-    """執行完整 RAG 問答管線：檢索 -> Prompt 組裝 -> 模型生成 -> 嚴格引用驗證。"""
+    """執行完整 RAG 問答管線：檢索 -> Prompt 組裝 -> 模型生成 -> 嚴格引用與內容驗證。
+
+    top_k 未指定時由 choose_top_k 依題目與快照商品數決定；指定時必須為正整數。
+    """
     def failure(message):
         return {"status": "error", "query": query, "answer": message,
                 "citations": [], "retrieved_evidence": [], "verification_passed": False,
                 "error_message": message, "is_mock": dataset.get("data_mode") == "mock",
                 "created_at": datetime.now(timezone.utc).isoformat()}
 
+    clean_query = query.strip() if isinstance(query, str) else ""
+    if top_k is _AUTO_TOP_K:
+        top_k = choose_top_k(clean_query, dataset)
     if type(top_k) is not int or top_k < 1:
         return failure("top_k 必須為正整數。")
-    clean_query = query.strip() if isinstance(query, str) else ""
     if not clean_query:
         return {
             "status": "error",
@@ -343,18 +375,19 @@ def answer_rag_query(
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
 
-    # 5. 嚴格引用與結構驗證
+    # 5. 嚴格引用、結構與內容驗證
     passed, parsed, reason = validate_rag_response(
         raw_output,
         retrieved_evidence_ids=set(allowed_ids),
         dataset=dataset,
+        query=clean_query,
     )
 
     if not passed:
         return {
             "status": "validation_failed",
             "query": clean_query,
-            "answer": "回答內容因引用驗證未通過而被安全攔截。",
+            "answer": "回答內容因引用或內容檢查未通過而被安全攔截。",
             "citations": [],
             "retrieved_evidence": retrieved_items,
             "verification_passed": False,

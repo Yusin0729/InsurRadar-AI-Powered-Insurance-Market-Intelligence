@@ -1,7 +1,9 @@
 """集中讀取及唯讀篩選 InsurRadar 快照；透過 validation 使用外部套件 jsonschema。"""
 
+from collections import Counter
 from copy import deepcopy
 from datetime import date, datetime
+from decimal import Decimal
 import json
 from pathlib import Path
 import re
@@ -31,7 +33,11 @@ class DatasetValidationError(DatasetLoadError):
 
 
 class DatasetWarning(UserWarning):
-    """合法缺值或待複核資訊，不阻止快照載入。"""
+    """合法缺值或待複核資訊，不阻止快照載入；counts 為各分類代碼的筆數。"""
+
+    def __init__(self, message="", counts=None):
+        super().__init__(message)
+        self.counts = dict(counts or {})
 
 
 def _reject_constant(value):
@@ -78,10 +84,14 @@ def load_dataset(dataset_path: str | Path | None = None) -> dict:
     if report["errors"]:
         raise DatasetValidationError(report)
     if report["warnings"]:
-        warning_codes = ", ".join(sorted({item["code"] for item in report["warnings"]}))
+        # 文字同時帶分類筆數（code×數量），只保留文字的呼叫端也能統計，不必重跑驗證。
+        counts = Counter(item["code"] for item in report["warnings"])
+        warning_codes = ", ".join(f"{code}×{counts[code]}" for code in sorted(counts))
         warnings.warn(
-            f"快照 {dataset['dataset_id']} 有 {len(report['warnings'])} 項待補／複核提示：{warning_codes}",
-            DatasetWarning,
+            DatasetWarning(
+                f"快照 {dataset['dataset_id']} 有 {len(report['warnings'])} 項待補／複核提示：{warning_codes}",
+                counts,
+            ),
             stacklevel=2,
         )
     return dataset
@@ -155,6 +165,66 @@ def get_declared_rates(dataset: dict, *, product_ids=None, period_month: str | N
         and (products is None or item["product_id"] in products)
         and (period_month is None or item["period_month"] == period_month)
     ])
+
+
+def _next_month(month):
+    year, number = map(int, month.split("-"))
+    return f"{year + 1:04d}-01" if number == 12 else f"{year:04d}-{number + 1:02d}"
+
+
+def _rate_series(dataset, product_ids):
+    """依快照商品順序分組；同商品但適用條件不同者各自成一序列，不合併。"""
+    products = {item["product_id"]: item for item in dataset["products"]}
+    order = {product_id: position for position, product_id in enumerate(products)}
+    groups = {}
+    for rate in get_declared_rates(dataset, product_ids=product_ids):
+        if rate["product_id"] in products:
+            groups.setdefault((rate["product_id"], rate["applicable_conditions"]), {})[rate["period_month"]] = rate
+    return [(products[product_id], conditions, groups[product_id, conditions])
+            for product_id, conditions in sorted(groups, key=lambda key: order[key[0]])]
+
+
+def get_rate_trend(dataset: dict, *, product_ids=None) -> dict:
+    """宣告利率走勢：months 為首末月間的連續月份；缺紀錄或缺值的月份為 None，不沿用、不補值。"""
+    series = _rate_series(dataset, product_ids)
+    recorded = sorted({month for _, _, rates in series for month in rates})
+    months = recorded[:1]
+    while months and months[-1] < recorded[-1]:
+        months.append(_next_month(months[-1]))
+    return {"months": months, "series": [{
+        "product_id": product["product_id"], "product_name": product["product_name"],
+        "company_name": product["company_name"], "applicable_conditions": conditions,
+        "points": [{
+            "period_month": month,
+            "rate_percent": rates[month]["rate_percent"] if month in rates else None,
+            "rate_id": rates[month]["rate_id"] if month in rates else None,
+            "evidence_ids": list(rates[month]["evidence_ids"]) if month in rates else [],
+        } for month in months],
+    } for product, conditions, rates in series]}
+
+
+def get_rate_changes(dataset: dict, *, product_ids=None) -> list[dict]:
+    """逐月異動：只比較同商品、同適用條件、日曆相鄰且兩期都有數值的月份（含持平）。
+
+    change_points 為百分點，以 Decimal 計算避免浮點誤差；evidence_ids 合併兩期。
+    結果由新到舊，同月依快照商品順序，不依利率高低排名。
+    """
+    changes = []
+    for product, conditions, rates in _rate_series(dataset, product_ids):
+        for month, previous in rates.items():
+            current = rates.get(_next_month(month))
+            if current is None or previous["rate_percent"] is None or current["rate_percent"] is None:
+                continue
+            changes.append({
+                "product_id": product["product_id"], "product_name": product["product_name"],
+                "company_name": product["company_name"], "applicable_conditions": conditions,
+                "from_month": month, "to_month": current["period_month"],
+                "from_rate": previous["rate_percent"], "to_rate": current["rate_percent"],
+                "change_points": Decimal(str(current["rate_percent"])) - Decimal(str(previous["rate_percent"])),
+                "from_rate_id": previous["rate_id"], "to_rate_id": current["rate_id"],
+                "evidence_ids": list(dict.fromkeys([*previous["evidence_ids"], *current["evidence_ids"]])),
+            })
+    return sorted(changes, key=lambda item: item["to_month"], reverse=True)
 
 
 def _date_bound(value, name):

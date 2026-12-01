@@ -2,8 +2,9 @@
 
 import streamlit as st
 
-from services.data_service import get_evidence, get_insights, load_schema
-from services.validation import validate_dataset, validate_insight_evidence
+from services.data_service import get_evidence, get_insights
+from services.validation import validate_insight_evidence
+from ui.snapshot import snapshot_report
 
 
 DIALOG_KEYS = ("evidence_dialog_context", "active_evidence_id", "_evidence_choice_id", "_evidence_open_requested")
@@ -177,5 +178,5 @@ def render_requested_evidence(dataset):
     requested = st.session_state.pop("_evidence_open_requested", False)
     context = st.session_state.get("evidence_dialog_context")
     if requested and context and context["dataset_id"] == dataset["dataset_id"]:
-        report = validate_dataset(dataset, load_schema())
+        report = snapshot_report(dataset)
         evidence_dialog(dataset, context, report)

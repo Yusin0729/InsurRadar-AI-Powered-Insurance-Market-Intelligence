@@ -3,7 +3,8 @@
 主要用途與功能：
 1. 定義 BaseRetriever 抽象基底介面，規範 search(query, top_k) 輸入與輸出契約，供未來 C 組向量檢索無縫抽換。
 2. 實作 MockRetriever 雛型：支援中文子字串與詞彙重疊匹配，不依賴外部向量庫或大型斷詞套件。
-3. 嚴格將檢索結果格式化為符合資料契約之標準依據結構，供 RAG 系統精確引用與開窗。
+3. 提供 extract_query_tokens 共用斷詞函式，Mock 與正式檢索（c_rerank）使用同一套規則。
+4. 嚴格將檢索結果格式化為符合資料契約之標準依據結構，供 RAG 系統精確引用與開窗。
 
 外部套件：
 - 本模組僅使用 Python 標準庫（abc, re, typing），無第三方套件依賴。
@@ -41,6 +42,40 @@ class BaseRetriever(ABC):
         pass
 
 
+QUERY_STOP_WORDS = {"之", "的", "與", "在", "或", "及", "等", "了", "有", "是", "為", "個", "一", "可"}
+
+
+def extract_query_tokens(query: str) -> set[str]:
+    """自查詢字串提取單詞與 2~4 字的中文子字串，過濾常見單字虛詞；Mock 與正式檢索共用。"""
+    cleaned = query.strip().lower()
+    tokens = set()
+
+    # 1. 依空白切分之一般詞彙與數字（如 3.1%、mock_evidence_001）
+    for part in re.split(r"\s+", cleaned):
+        if part and part not in QUERY_STOP_WORDS:
+            tokens.add(part)
+
+    # 2. 提取連續中文字串並產生 2~4 字的滑動窗口子字串
+    chinese_blocks = re.findall(r"[\u4e00-\u9fa5]+", cleaned)
+    for block in chinese_blocks:
+        if len(block) >= 2:
+            tokens.add(block)
+            # 產生 2 字與 3 字元 ngram
+            for i in range(len(block) - 1):
+                sub2 = block[i : i + 2]
+                if sub2 not in QUERY_STOP_WORDS:
+                    tokens.add(sub2)
+                if i + 3 <= len(block):
+                    sub3 = block[i : i + 3]
+                    tokens.add(sub3)
+        elif len(block) == 1 and len(cleaned) == 1:
+            # 僅在整個查詢僅有 1 個中文字時才加入，避免在長句中誤殺
+            if block not in QUERY_STOP_WORDS:
+                tokens.add(block)
+
+    return tokens
+
+
 class MockRetriever(BaseRetriever):
     """基於中文關鍵字與子字串比對的 Mock 檢索器。
 
@@ -55,38 +90,6 @@ class MockRetriever(BaseRetriever):
         self.product_lookup = {p["product_id"]: p for p in dataset.get("products", [])}
         self.company_names = {p["company_name"] for p in dataset.get("products", [])}
 
-    STOP_WORDS = {"之", "的", "與", "在", "或", "及", "等", "了", "有", "是", "為", "個", "一", "可"}
-
-    def _extract_query_tokens(self, query: str) -> set[str]:
-        """自查詢字串提取單詞與 2~4 字的中文子字串，過濾常見單字虛詞。"""
-        cleaned = query.strip().lower()
-        tokens = set()
-
-        # 1. 依空白切分之一般詞彙與數字（如 3.1%、mock_evidence_001）
-        for part in re.split(r"\s+", cleaned):
-            if part and part not in self.STOP_WORDS:
-                tokens.add(part)
-
-        # 2. 提取連續中文字串並產生 2~4 字的滑動窗口子字串
-        chinese_blocks = re.findall(r"[\u4e00-\u9fa5]+", cleaned)
-        for block in chinese_blocks:
-            if len(block) >= 2:
-                tokens.add(block)
-                # 產生 2 字與 3 字元 ngram
-                for i in range(len(block) - 1):
-                    sub2 = block[i : i + 2]
-                    if sub2 not in self.STOP_WORDS:
-                        tokens.add(sub2)
-                    if i + 3 <= len(block):
-                        sub3 = block[i : i + 3]
-                        tokens.add(sub3)
-            elif len(block) == 1 and len(cleaned) == 1:
-                # 僅在整個查詢僅有 1 個中文字時才加入，避免在長句中誤殺
-                if block not in self.STOP_WORDS:
-                    tokens.add(block)
-
-        return tokens
-
     def search(self, query: str, top_k: int = 3) -> list[dict[str, Any]]:
         """執行關鍵字與子字串權重檢索，回傳按相關度排序之結果。"""
         if type(top_k) is not int or top_k < 1:
@@ -94,7 +97,7 @@ class MockRetriever(BaseRetriever):
         if not query or not query.strip() or not self.evidence_list:
             return []
 
-        query_tokens = self._extract_query_tokens(query)
+        query_tokens = extract_query_tokens(query)
         if not query_tokens:
             return []
 

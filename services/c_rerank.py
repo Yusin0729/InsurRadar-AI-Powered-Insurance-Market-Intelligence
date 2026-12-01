@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from services.retriever import MockRetriever
+from services.retriever import extract_query_tokens
 
 # 加權係數：1.0 為不調整，數值越小越後面
 OTHER_PRODUCT = 0.4       # 問題指定商品，但證據屬於其他商品
@@ -115,7 +115,6 @@ class Reranker:
     def __init__(self, dataset: dict[str, Any], evidence: dict[str, dict[str, Any]]):
         self.evidence = evidence
         self.aliases = product_aliases(dataset)
-        self.tokenizer = MockRetriever(dataset)  # 只借用 D 的斷詞，不使用其分數
         products = {p["product_id"]: p for p in dataset.get("products", [])}
         self.blobs = {}
         for eid, ev in evidence.items():
@@ -142,7 +141,7 @@ class Reranker:
     def keyword_scores(self, profile: QueryProfile) -> dict[str, float]:
         """不設上限的關鍵字分數，依長度折減後正規化到 0～1；低於門檻者不列入。"""
         query = profile.keyword_query.lower()
-        tokens = self.tokenizer._extract_query_tokens(query)
+        tokens = extract_query_tokens(query)
         if not tokens:
             return {}
         raw: dict[str, float] = {}

@@ -7,7 +7,8 @@
 2. 來源欄位（標題、網址、頁碼、版本、商品關聯…）一律從快照原樣複製，不自行改寫。
 3. 文件向量依 dataset_id＋片段內容＋嵌入模型快取於 data/real/index/，Demo 現場只需嵌入使用者問題。
 4. 沒有 API Key、離線（INSURRADAR_OFFLINE=1）或嵌入失敗時，自動退回關鍵字比對，
-   不中斷問答；last_mode 記錄本次實際使用的模式，供 UI 顯示。
+   不中斷問答；last_mode／last_error 記錄「目前執行緒」最近一次檢索的結果，供 UI 顯示。
+   檢索器由所有 session 共用，依執行緒分開保存，避免不同使用者互相覆蓋。
 5. 關鍵字計分與排序調整（商品、月份、問題類型加權）在 services/c_rerank.py，
    向量與關鍵字兩種模式都套用。
 
@@ -23,6 +24,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 from typing import Any, Callable, Sequence
 
@@ -30,7 +32,7 @@ import numpy as np
 
 from services.c_rerank import Reranker
 from services.gemini_retry import EMBED_DOCUMENT_TIMEOUT, EMBED_QUERY_TIMEOUT, is_transient, make_client
-from services.retriever import BaseRetriever, MockRetriever
+from services.retriever import BaseRetriever
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 INDEX_DIR = PROJECT_ROOT / "data" / "real" / "index"
@@ -164,6 +166,13 @@ def _write_matrix(path: Path, matrix: np.ndarray) -> None:
 # ---------------------------------------------------------------------------
 # 檢索器
 # ---------------------------------------------------------------------------
+class _SearchState(threading.local):
+    """單一執行緒最近一次檢索的模式與錯誤；類別屬性為各執行緒的初始值。"""
+
+    mode = "keyword"
+    error: str | None = None
+
+
 class HybridRetriever(BaseRetriever):
     """向量＋關鍵字混合檢索；回傳格式符合 docs/RETRIEVER_CONTRACT.md 第三節。"""
 
@@ -178,12 +187,10 @@ class HybridRetriever(BaseRetriever):
     ):
         self.dataset = dataset
         self.dataset_id = dataset.get("dataset_id")
-        self.keyword = MockRetriever(dataset)
         self.vector_weight = vector_weight
         self.min_score = min_score
         self.index_dir = index_dir
-        self.last_mode = "keyword"
-        self.last_error: str | None = None
+        self._state = _SearchState()
 
         self.evidence = {
             e["evidence_id"]: e for e in dataset.get("evidence", [])
@@ -200,19 +207,35 @@ class HybridRetriever(BaseRetriever):
         self.matrix: np.ndarray | None = None
         # 索引延後到第一次檢索才建立，開頁面不會呼叫 API；失敗後隔一段時間可再試。
         self._next_index_try = 0.0
+        self._index_error: str | None = None
+        self._index_lock = threading.Lock()
+
+    @property
+    def last_mode(self) -> str:
+        """目前執行緒最近一次檢索使用的模式（hybrid／keyword）。"""
+        return self._state.mode
+
+    @property
+    def last_error(self) -> str | None:
+        """目前執行緒最近一次檢索或建索引的錯誤說明。"""
+        return self._state.error
 
     def _ensure_index(self) -> None:
         if self.matrix is not None or not self.embedder or not self.chunks:
             return
-        if time.monotonic() < self._next_index_try:
+        # 其他執行緒正在建立時不等待，本次直接用關鍵字，不重複呼叫 API
+        if not self._index_lock.acquire(blocking=False):
             return
-        self._next_index_try = math.inf  # 建立期間其他提問直接用關鍵字，不重複呼叫 API
         try:
+            if self.matrix is not None or time.monotonic() < self._next_index_try:
+                return
             self.matrix = self._load_or_build_matrix()
+            self._index_error = None
         except Exception as err:  # 建索引失敗時仍可用關鍵字檢索
-            self.last_error = f"向量索引建立失敗，改用關鍵字檢索：{err}"
-            self.matrix = None
+            self._index_error = f"向量索引建立失敗，改用關鍵字檢索：{err}"
             self._next_index_try = time.monotonic() + INDEX_RETRY_SECONDS
+        finally:
+            self._index_lock.release()
 
     # -- 索引快取 ------------------------------------------------------------
     def _fingerprint(self) -> str:
@@ -253,14 +276,16 @@ class HybridRetriever(BaseRetriever):
             try:
                 _write_matrix(path, matrix)
             except OSError as err:  # 寫入快取失敗不影響本次檢索
-                self.last_error = f"向量索引無法寫入快取：{err}"
+                self._state.error = f"向量索引無法寫入快取：{err}"
         return matrix
 
     def build_index(self) -> int:
         """預先建立並快取向量索引（供 tools/build_index.py 呼叫），回傳片段數。"""
         if not self.embedder:
             raise RuntimeError("沒有可用的嵌入服務（請設定 GEMINI_API_KEY 且未啟用離線模式）。")
-        self.matrix = self._load_or_build_matrix()
+        with self._index_lock:
+            self.matrix = self._load_or_build_matrix()
+            self._index_error = None
         path = self._cache_path()
         if path and self._read_cached_matrix(path) is None:  # 預建工具必須確認檔案可用
             raise RuntimeError(self.last_error or "向量索引快取寫入後無法讀回。")
@@ -300,6 +325,7 @@ class HybridRetriever(BaseRetriever):
     def search(self, query: str, top_k: int = 3) -> list[dict[str, Any]]:
         if type(top_k) is not int or top_k < 1:
             raise ValueError("top_k 必須為正整數。")
+        self._state.mode, self._state.error = "keyword", None
         if not isinstance(query, str) or not query.strip() or not self.evidence:
             return []
 
@@ -307,23 +333,22 @@ class HybridRetriever(BaseRetriever):
         profile = self.reranker.profile(query)
         keyword_scores = self.reranker.keyword_scores(profile)
 
-        if self.matrix is None:
-            self.last_mode = "keyword"
+        matrix = self.matrix
+        if matrix is None:
+            self._state.error = self._index_error
             return self._keyword_results(keyword_scores, profile, query, top_k)
 
         try:
             query_vec = np.asarray(self.embedder([query.strip()], "RETRIEVAL_QUERY")[0], dtype=np.float32)
-            if query_vec.shape != (self.matrix.shape[1],):
+            if query_vec.shape != (matrix.shape[1],):
                 raise ValueError("問題向量與索引維度不同，請重建索引。")
         except Exception as err:
-            self.last_mode = "keyword"
-            self.last_error = f"問題嵌入失敗，改用關鍵字檢索：{err}"
+            self._state.error = f"問題嵌入失敗，改用關鍵字檢索：{err}"
             return self._keyword_results(keyword_scores, profile, query, top_k)
 
-        self.last_mode = "hybrid"
-        self.last_error = None
+        self._state.mode, self._state.error = "hybrid", None
         norm = float(np.linalg.norm(query_vec)) or 1.0
-        similarities = self.matrix @ (query_vec / norm)
+        similarities = matrix @ (query_vec / norm)
 
         best: dict[str, tuple[float, str]] = {}
         for (eid, piece), sim in zip(self.chunks, similarities.tolist()):
@@ -344,7 +369,7 @@ class HybridRetriever(BaseRetriever):
 
 
 def describe_mode(retriever: BaseRetriever) -> str:
-    """給 UI 顯示的一行說明。"""
+    """給 UI 顯示的一行說明；須與 search 在同一執行緒呼叫。"""
     mode = getattr(retriever, "last_mode", None)
     if mode == "hybrid":
         return "檢索模式：向量＋關鍵字混合"

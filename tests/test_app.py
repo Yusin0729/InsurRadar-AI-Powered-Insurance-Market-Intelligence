@@ -197,7 +197,8 @@ class AppTests(AppTestCase):
         self.assertEqual(values, {"保險公司數": 5, "商品數": 6, "觀察數": 3, "未結案待追查數": 3})
         self.assertIn("統計範圍：完整資料快照", self.messages("info"))
         self.assertEqual(int(self.app.dataframe[0].value["商品數"].sum()), 6)
-        self.assertEqual(self.app.multiselect(key="filter_company_ids").value, ["mock_company_001"])
+        self.assertNotIn("filter_company_ids", [item.key for item in self.app.multiselect])
+        self.assertEqual(self.app.session_state["filter_company_ids"], ["mock_company_001"])
 
     def test_dashboard_observation_refs_match_service(self):
         self.switch_to("總覽儀表板")
@@ -382,7 +383,8 @@ class Stage1DTests(AppTestCase):
         self.dataset["news"] = []
         self.app.run()
         self.assert_loaded()
-        self.assertIn("沒有符合條件的市場情報", self.messages("info"))
+        self.assertIn("本快照未收錄新聞，目前沒有市場情報", self.messages("info"))
+        self.assertNotIn("_market_keyword", [item.key for item in self.app.text_input])
 
     def test_market_summary_and_article_citations(self):
         self.switch_to("市場情報追蹤")

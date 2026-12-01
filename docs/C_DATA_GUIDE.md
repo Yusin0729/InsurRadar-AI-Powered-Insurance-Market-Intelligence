@@ -35,6 +35,8 @@ D 組的資料服務簽章、驗證規則、Schema、Mock 快照、RAG 驗證邏
 | `tests/test_eval_retrieval.py` | 檢索評估測試（12 項，假的檢索器） |
 | `services/c_rerank.py` | 檢索排序調整（商品、月份、問題類型加權），見第四之七節 |
 | `tests/test_c_rerank.py` | 排序調整測試（10 項） |
+| `tools/review_queue.py`、`tools/apply_review.py` | 人工校對清單與套用校對結果（離線），見第四之九節 |
+| `tests/test_stage4_review.py` | 校對清單與套用測試（暫存假資料） |
 | `tests/data/retrieval_questions_holdout.json` | 保留題 10 題：改排序前寫定，用來確認不是只對原 10 題有效 |
 
 ## 二、對 D 組檔案的修改（已套用，2026-11-02）
@@ -272,6 +274,45 @@ python -B -m tools.build_demo_cache --refresh "美利大運的宣告利率是多
 - 快取以 `(dataset_id, 題目)` 比對。**每次快照改版（`dataset_id` 改變），都要在 `build_index` 之後重跑本指令**；否則舊快取全部不會命中，現場 Gemini 忙碌時沒有備援答案。
 - 重產後要重新核對每筆回答的數字與引用（核對紀錄見 `docs/BUG_LIST_MVP.md`「Demo 快取核對」）。不要手改快取檔的回答內容；有錯就刪掉該筆或用 `--refresh` 重產。
 - 目前快取：`real_2026_11_05_v4`，8 題（2026-11-05 由 D 產生，C 已核對）。
+
+## 四之九、人工校對流程與新版快照（`tools/review_queue.py`、`tools/apply_review.py`，2026-12-01 新增）
+
+兩個工具都離線執行，不呼叫 Gemini，也不寫入 `data/real/dataset.json`。校對由 B 組人工完成，工具不會代填結果。
+
+```powershell
+# 1. 產生校對清單（CSV 為 utf-8-sig，可用 Excel 開）；輸出檔已存在時拒絕覆寫
+python -m tools.review_queue data/real/dataset.json --out data/real/processed/review/review_queue.csv `
+  --summary data/real/processed/review/review_summary.json --check-date 2026-12-01
+# 2. B 在「證據」列填最後三欄：校對結果（confirmed／rejected）、校對者、校對時間（例如 2026-12-02T10:00:00+08:00），
+#    存成「CSV UTF-8」。其他欄（尤其 ID、內容雜湊）不要改。
+# 3. 套到候選快照（必須換新 dataset_id，as_of 晚於原快照且不早於任何校對時間）
+python -m tools.apply_review data/real/dataset.json data/real/processed/review/review_queue.csv `
+  --out data/real/processed/review/dataset.candidate.json --dataset-id real_YYYY_MM_DD_vN --as-of <時間>
+```
+
+- 優先級：P0 來源檔案不存在、章節與原文性質不同、利率與證據不符；P1 商品／投保規則引用的證據、最新一期利率、快照未登記的投保規則；P2 其他核心資料與欄位缺漏；P3 其餘。
+- 未被引用的 PDF 自動切段只統計，加 `--include-auto-segments` 才逐筆列出。
+- 商品、投保規則、利率列只是提示（快照沒有這些對象的複核欄位），要由 B 修正資料後產生新快照。「可能不一致」是機械比對，以原檔為準。
+- `confirmed` 代表「原文片段、頁碼、章節與來源相符」。需要更正時不要填 `confirmed`：先改資料、換新 `dataset_id`，再重新產生清單。
+- `apply_review` 會拒絕：內容雜湊不符（清單產生後內容已變）、已有複核紀錄、同一證據結果衝突、缺校對者、時間沒有時區或晚於 `as_of`。結束碼 0 全部套用、3 部分列被拒絕、1 或 2 未寫檔；`--strict` 時有任何一列被拒絕就不寫檔。
+- **候選不等於正式快照**。`dataset_id` 一改，原有向量索引與 Demo 快取都不會命中，採用前必須重跑 `build_index`、`eval_retrieval`、`build_demo_cache` 並重新核對快取回答。
+
+每月宣告利率更新步驟（以 2026-12 為例，由有網路與金鑰的人執行）：
+
+```powershell
+# 1. 抓官網並列出差異（不改快照）；任一家失敗時會沿用舊紀錄，不可當成新月份
+python -m tools.scrape_rates --compare data/real/dataset.json
+# 2. B 開 data/real/raw/rates/<時間戳>/ 的原始回應與官網頁面，核對 declared_rates.csv 的 2026-12 各列；官網還沒公布就不新增
+# 3. 複製 data/real/dataset.json 成候選檔，逐家新增一筆 evidence（原文、網址、擷取時間照抄，unreviewed）與一筆 rates（引用該證據），
+#    換新 dataset_id；as_of 晚於擷取時間。生效起日官網沒寫就留 null。目前沒有自動併入工具
+# 4. 驗證並重產校對清單（有錯誤會列出，不產生清單），rates_lagging 應消失
+python -m tools.review_queue <候選檔> --out <新清單.csv> --check-date 2026-12-01
+# 5. B 校對後用 apply_review 產生新候選；確認後備份舊檔，再由負責人取代 data/real/dataset.json
+# 6. 重建索引、檢索評估、Demo 快取
+python -m tools.build_index data/real/dataset.json
+python -m tools.eval_retrieval --offline
+python -B -m tools.build_demo_cache
+```
 
 ## 五、C 組對 RETRIEVER_CONTRACT 的確認
 

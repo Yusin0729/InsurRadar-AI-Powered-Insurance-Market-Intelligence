@@ -6,12 +6,13 @@ import re
 import streamlit as st
 
 from services.report_service import build_markdown_report, report_fingerprint, report_state
+from ui.snapshot import cached_digest
 
 
 def render_report_export(dataset):
     """在頁面完成後讀取狀態；下載不 rerun，不變更聊天、篩選與證據要求。"""
     state = report_state(st.session_state)
-    fingerprint = report_fingerprint(dataset, state)
+    fingerprint = report_fingerprint(dataset, state, cached_digest(dataset))
     prepared = st.session_state.get("report_prepared")
     if prepared and prepared["fingerprint"] != fingerprint:
         st.session_state.pop("report_prepared", None)

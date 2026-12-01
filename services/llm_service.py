@@ -3,16 +3,19 @@
 主要用途與功能：
 1. 讀取商品、當月宣告利率、新聞與證據等結構化資料，組裝為 LLM 輸入上下文。
 2. 透過 Google GenAI 官方 SDK 呼叫 Gemini 模型，取得結構化 JSON 分析。
-3. 嚴格驗證 AI 產出之商品 ID、證據 ID、必要欄位與數值一致性，防範幻覺。
+3. 嚴格驗證 AI 產出之商品 ID、證據 ID、必要欄位與數值一致性，防範幻覺：
+   - 宣告利率依商品與月份核對（沒寫月份則對最新月）、利差以實際利率相減核對。
+   - 引用只能來自本次實際送出的證據，且證據須與觀察的商品有關聯。
+   - 禁用字詞與數值出處規則見 services/answer_checks.py；只缺「非保證」註記時由程式補上。
 4. 強制約束生成狀態（generation_mode='llm', conclusion_review_status='unreviewed'）。
 
 外部套件：
 - google.genai: Google 官方 Gemini API SDK，用於呼叫模型與設定結構化輸出。
+- pydantic: 用於定義 Gemini 結構化輸出 Schema。
 - dotenv: 讀取本機環境變數（.env）。
 - streamlit: 讀取本機 secrets 及管理前台快取狀態。
 """
 
-from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import os
@@ -21,8 +24,14 @@ import re
 from typing import Any
 
 from dotenv import load_dotenv
+from pydantic import BaseModel, Field
 
-from services.gemini_retry import ANALYSIS_TIMEOUT, BUSY_MESSAGE, is_transient, make_client, with_retry
+from services.answer_checks import (
+    RATE_NOTE, build_source, declared_rate_issues, ensure_rate_note, forbidden_issues, guarantee_issues,
+    has_rate_note, number_issues,
+)
+from services.c_rerank import product_aliases
+from services.gemini_retry import ANALYSIS_TIMEOUT, friendly_message, make_client, with_retry
 
 # 嘗試載入 .env 檔案
 load_dotenv()
@@ -31,6 +40,20 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROMPT_PATH = PROJECT_ROOT / "prompts" / "analysis.txt"
 # 新申請的免費金鑰已不能用 gemini-2.5-flash（回 404）；2026-11 實測可用。GEMINI_MODEL 仍可覆寫。
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+MAX_EVIDENCE = 80              # 送給模型的證據總上限
+MAX_PDF_PARAGRAPHS = 4         # 每個商品最多送幾段未被結構化資料引用的 PDF 自動切段
+MAX_NEWS = 6
+_PDF_PARAGRAPH_ID = re.compile(r"^doc_.+_p\d{3}_\d{3}$")
+_PDF_KEYWORDS = ("宣告利率", "增值回饋分享金", "投保年齡", "繳費年期", "最低投保", "解約金", "保證")
+
+
+class InsightSchema(BaseModel):
+    """Gemini 結構化輸出：單則觀察。觀察 ID 與複核狀態一律由系統產生，不由模型提供。"""
+    title: str = Field(description="20 字以內的觀察標題")
+    statement: str = Field(description="80-200 字的觀察陳述")
+    product_ids: list[str] = Field(description="關聯商品 ID，只能取自允許清單")
+    evidence_ids: list[str] = Field(description="支持陳述的證據 ID，只能取自允許清單，且須與商品相關")
 
 
 class LLMConfigError(ValueError):
@@ -67,6 +90,37 @@ def load_analysis_prompt() -> str:
         return f.read()
 
 
+def select_evidence(dataset: dict[str, Any], product_ids: set[str], news: list[dict]) -> list[dict[str, Any]]:
+    """挑選送給模型的證據：結構化資料（商品、規則、近月利率、新聞）引用者優先，再補其他相關證據。
+
+    PDF 自動切段數量很多，每個商品只補少數與分析主題相關的段落；總數不超過 MAX_EVIDENCE。
+    沒有原文的證據無法支持任何結論，不送。
+    """
+    usable = {e["evidence_id"]: e for e in dataset.get("evidence", [])
+              if (e.get("excerpt") or "").strip()
+              and (not e.get("product_ids") or product_ids & set(e["product_ids"]))}
+    ordered: list[str] = []
+    rates = sorted((r for r in dataset.get("rates", []) if r["product_id"] in product_ids),
+                   key=lambda r: r["period_month"], reverse=True)
+    for product in dataset.get("products", []):
+        if product["product_id"] in product_ids:
+            ordered += product.get("evidence_ids", [])
+            for rule in product.get("eligibility_rules", []):
+                ordered += rule.get("evidence_ids", [])
+    for record in [*rates, *news]:
+        ordered += record.get("evidence_ids", [])
+    for item in news:
+        for point in item.get("summary_points", []):
+            ordered += point.get("evidence_ids", [])
+    ordered += [eid for eid in usable if not _PDF_PARAGRAPH_ID.match(eid)]
+    for pid in sorted(product_ids):
+        paragraphs = [(sum(word in e["excerpt"] for word in _PDF_KEYWORDS), eid) for eid, e in usable.items()
+                      if _PDF_PARAGRAPH_ID.match(eid) and pid in (e.get("product_ids") or [])]
+        paragraphs = sorted((item for item in paragraphs if item[0]), key=lambda item: (-item[0], item[1]))
+        ordered += [eid for _, eid in paragraphs[:MAX_PDF_PARAGRAPHS]]
+    return [usable[eid] for eid in dict.fromkeys(ordered) if eid in usable][:MAX_EVIDENCE]
+
+
 def prepare_analysis_context(dataset: dict[str, Any], *, product_ids: list[str] | None = None) -> dict[str, Any]:
     """自資料集提取事實資料，格式化為簡潔結構化文字與供驗證使用的查找表。"""
     all_products = dataset.get("products", [])
@@ -77,8 +131,15 @@ def prepare_analysis_context(dataset: dict[str, Any], *, product_ids: list[str] 
         products = all_products
         target_product_ids = {p["product_id"] for p in products}
 
-    valid_product_ids = {p["product_id"] for p in all_products}
-    valid_evidence_ids = {e["evidence_id"] for e in dataset.get("evidence", [])}
+    # 允許清單必須與實際送出的內容一致
+    valid_product_ids = {p["product_id"] for p in products}
+    news = [n for n in dataset.get("news", [])
+            if not product_ids or not n.get("product_ids") or target_product_ids & set(n["product_ids"])][:MAX_NEWS]
+    evidence = select_evidence(dataset, target_product_ids, news)
+    valid_evidence_ids = {e["evidence_id"] for e in evidence}
+
+    def cited(ids: list[str] | None) -> str:
+        return ", ".join(eid for eid in ids or [] if eid in valid_evidence_ids) or "無"
 
     # 1. 商品規格文字
     products_lines = []
@@ -93,23 +154,27 @@ def prepare_analysis_context(dataset: dict[str, Any], *, product_ids: list[str] 
         )
     products_context = "\n".join(products_lines) or "無商品資料"
 
-    # 2. 利率文字與數值檢索表
+    # 2. 各月份利率（含歷史月份，標示每個商品的最新月）與數值檢索表
     rates_lines = []
     rates_lookup: dict[str, list[dict]] = {}  # product_id -> list of rates
     for r in dataset.get("rates", []):
-        pid = r["product_id"]
-        if pid in target_product_ids:
-            rates_lookup.setdefault(pid, []).append(r)
+        if r["product_id"] in target_product_ids and r.get("rate_type", "declared") == "declared":
+            rates_lookup.setdefault(r["product_id"], []).append(r)
+    for pid, records in rates_lookup.items():
+        # 缺值月份不算最新月，與驗證規則一致
+        latest = max((r["period_month"] for r in records if r.get("rate_percent") is not None), default=None)
+        for r in sorted(records, key=lambda r: r["period_month"], reverse=True):
             rate_val = f"{r['rate_percent']}%" if r.get("rate_percent") is not None else "資料不足"
+            mark = "（最新月）" if r["period_month"] == latest else ""
             rates_lines.append(
-                f"- [商品:{pid}] 月份:{r['period_month']} 宣告利率:{rate_val} "
-                f"(條件:{r.get('applicable_conditions') or '標準'}, 引用:{', '.join(r.get('evidence_ids', []))})"
+                f"- [商品:{pid}] 月份:{r['period_month']}{mark} 宣告利率:{rate_val} "
+                f"(條件:{r.get('applicable_conditions') or '標準'}, 引用:{cited(r.get('evidence_ids'))})"
             )
     rates_context = "\n".join(rates_lines) or "無宣告利率資料"
 
     # 3. 新聞情報摘要
     news_lines = []
-    for n in dataset.get("news", [])[:6]:  # 取最多前 6 則重要新聞
+    for n in news:
         points = "；".join(sp["text"] for sp in n.get("summary_points", []))
         news_lines.append(
             f"- [{n['news_id']}] {n['title']} ({n.get('publisher') or '未知來源'}, {n.get('published_at') or '日期待查'}): {points}"
@@ -118,10 +183,14 @@ def prepare_analysis_context(dataset: dict[str, Any], *, product_ids: list[str] 
 
     # 4. 證據原文文字
     evidence_lines = []
-    for e in dataset.get("evidence", []):
-        excerpt = (e.get("excerpt") or "").strip().replace("\n", " ")
+    for e in evidence:
+        excerpt = e["excerpt"].strip().replace("\n", " ")
+        # 頁碼與章節都要給模型：章節常載明「保證」或「假設宣告利率 X%」等性質（與 rag_service 相同）。
+        location = "，".join(filter(None, [f"頁碼:{e['page']}" if e.get("page") else "",
+                                           f"章節:{e['section']}" if e.get("section") else ""]))
         evidence_lines.append(
-            f"- [{e['evidence_id']}] 《{e['source_title']}》 (版本:{e.get('document_version') or '未知'}, 頁碼/章節:{e.get('page') or e.get('section') or '未註明'}): {excerpt}"
+            f"- [{e['evidence_id']}] 《{e['source_title']}》 (商品:{', '.join(e.get('product_ids') or []) or '不限'}，"
+            f"版本:{e.get('document_version') or '未知'}，{location or '頁碼/章節:未註明'}): {excerpt}"
         )
     evidence_context = "\n".join(evidence_lines) or "無依據原文"
 
@@ -155,12 +224,26 @@ def _is_id_list(value: Any) -> bool:
         isinstance(item, str) and item.strip() for item in value)
 
 
+def _noted_statement(title: str, statement: str) -> str:
+    """缺少非保證註記時補在陳述中；利率數值只出現在標題時，於陳述末補上。"""
+    noted = ensure_rate_note(statement)
+    if ensure_rate_note(title) != title and not has_rate_note(noted):
+        noted += RATE_NOTE
+    return noted
+
+
 def validate_and_sanitize_insights(
     raw_json_str: str,
     dataset: dict[str, Any],
     rates_lookup: dict[str, list[dict]],
+    *,
+    allowed_product_ids: list[str] | None = None,
+    allowed_evidence_ids: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """解析並驗證 LLM 產生的觀察列表，分開回傳合格與被拒絕之項目。"""
+    """解析並驗證 LLM 產生的觀察列表，分開回傳合格與被拒絕之項目。
+
+    allowed_* 為本次實際送給模型的 ID 清單；未提供時以整個快照為準。
+    """
     cleaned_str = clean_json_text(raw_json_str)
     try:
         data = json.loads(cleaned_str)
@@ -171,7 +254,11 @@ def validate_and_sanitize_insights(
         raise LLMValidationError(f"預期的 JSON 結構應為陣列（Array），實際為：{type(data).__name__}")
 
     valid_pids = {p["product_id"] for p in dataset.get("products", [])}
-    valid_eids = {e["evidence_id"] for e in dataset.get("evidence", [])}
+    evidence_products = {e["evidence_id"]: set(e.get("product_ids") or []) for e in dataset.get("evidence", [])}
+    sent_pids = valid_pids if allowed_product_ids is None else set(allowed_product_ids)
+    sent_eids = set(evidence_products) if allowed_evidence_ids is None else set(allowed_evidence_ids)
+    aliases = product_aliases(dataset)
+    product_names = [p.get("product_name") for p in dataset.get("products", [])]
     is_mock = dataset.get("data_mode") == "mock"
 
     accepted: list[dict[str, Any]] = []
@@ -203,38 +290,40 @@ def validate_and_sanitize_insights(
             invalid_pids = [pid for pid in product_ids if pid not in valid_pids]
             if invalid_pids:
                 rejection_reasons.append(f"引用了不存在的商品 ID: {', '.join(invalid_pids)}")
+            unsent = [pid for pid in product_ids if pid in valid_pids and pid not in sent_pids]
+            if unsent:
+                rejection_reasons.append(f"商品未包含於本次分析範圍: {', '.join(unsent)}")
 
         # 3. 證據 ID 檢核
-        if not _is_id_list(evidence_ids):
+        evidence_ids_ok = _is_id_list(evidence_ids)
+        if not evidence_ids_ok:
             rejection_reasons.append("evidence_ids 必須為非空的字串 ID 清單（至少 1 個支持引用）")
         else:
-            invalid_eids = [eid for eid in evidence_ids if eid not in valid_eids]
+            invalid_eids = [eid for eid in evidence_ids if eid not in evidence_products]
             if invalid_eids:
                 rejection_reasons.append(f"引用了不存在的證據 ID: {', '.join(invalid_eids)}")
+            unsent = [eid for eid in evidence_ids if eid in evidence_products and eid not in sent_eids]
+            if unsent:
+                rejection_reasons.append(f"引用了未送給模型的證據 ID: {', '.join(unsent)}")
+            if product_ids_ok:  # 沒有商品關聯的證據（市場通則）不受限
+                unrelated = [eid for eid in evidence_ids
+                             if evidence_products.get(eid) and evidence_products[eid].isdisjoint(product_ids)]
+                if unrelated:
+                    rejection_reasons.append(f"證據與觀察的商品沒有關聯: {', '.join(unrelated)}")
 
-        # 4. 數值一致性檢驗（比對陳述中提及的百分比數字）
-        mentioned_percentages = re.findall(r"(\d+(?:\.\d+)?)\s*%", statement)
-        if mentioned_percentages and product_ids_ok:
-            # 收集引用商品的實際宣告利率
-            actual_rates = set()
-            for pid in product_ids:
-                for r in rates_lookup.get(pid, []):
-                    if r.get("rate_percent") is not None:
-                        actual_rates.add(f"{float(r['rate_percent']):.2f}")
-                        actual_rates.add(f"{float(r['rate_percent']):.1f}")
-                        actual_rates.add(f"{r['rate_percent']}")
-
-            for pct in mentioned_percentages:
-                try:
-                    pct_float = f"{float(pct):.2f}"
-                    pct_float_1 = f"{float(pct):.1f}"
-                    # 若為利率相關數值且與資料庫宣告利率皆不吻合，列出警示/檢查
-                    if actual_rates and (pct not in actual_rates and pct_float not in actual_rates and pct_float_1 not in actual_rates):
-                        # 如果是微小利差分析（例如 15 個基點或 0.15%），排除誤殺，但若陳述宣稱該保單為某百分比則防護
-                        if "宣告利率" in statement or "利率為" in statement or "達" in statement:
-                            rejection_reasons.append(f"陳述中的宣告利率 {pct}% 未在關聯商品的實際利率紀錄中找到吻合值")
-                except ValueError:
-                    pass
+        # 4. 數值與用語檢驗（標題與陳述一併檢查）
+        if title and statement:
+            full_text = f"{title}\n{statement}"
+            if product_ids_ok and evidence_ids_ok:
+                source = build_source(dataset, evidence_ids, product_ids)
+                rejection_reasons.extend(declared_rate_issues(full_text, product_ids, rates_lookup, source, aliases))
+                numbers = number_issues(full_text, source, skip_percent=True)
+                if numbers:
+                    rejection_reasons.append("陳述中的" + "、".join(numbers) + "未出現在引用證據或商品資料")
+            terms = forbidden_issues(full_text, product_names)
+            if terms:
+                rejection_reasons.append("使用禁用字詞：" + "、".join(terms))
+            rejection_reasons.extend(guarantee_issues(full_text))
 
         if rejection_reasons:
             rejected.append({"raw_item": item, "reasons": rejection_reasons})
@@ -248,7 +337,7 @@ def validate_and_sanitize_insights(
             "insight_id": insight_id,
             "is_mock": is_mock,
             "title": title,
-            "statement": statement,
+            "statement": _noted_statement(title, statement),
             "product_ids": list(dict.fromkeys(product_ids)),
             "evidence_ids": list(dict.fromkeys(evidence_ids)),
             "generation_mode": "llm",
@@ -282,6 +371,7 @@ def call_gemini_api(
         from google.genai import types
         config = types.GenerateContentConfig(
             response_mime_type="application/json",
+            response_schema=list[InsightSchema],
             temperature=0.15,
         )
         # 503 忙碌、429 額度等暫時性錯誤短暫重試（services/gemini_retry.py）
@@ -296,9 +386,8 @@ def call_gemini_api(
     except Exception as err:
         if isinstance(err, (LLMConfigError, LLMAPIError)):
             raise
-        if is_transient(err):
-            raise LLMAPIError(BUSY_MESSAGE) from err
-        raise LLMAPIError(f"Gemini API 呼叫過程中發生錯誤：{err}") from err
+        # 忙碌與斷線回中文提示；其他錯誤保留原訊息
+        raise LLMAPIError(friendly_message(err, "Gemini API 呼叫過程中發生錯誤：")) from err
 
 
 def run_ai_analysis(
@@ -377,6 +466,8 @@ def run_ai_analysis(
             raw_output,
             dataset=dataset,
             rates_lookup=context["rates_lookup"],
+            allowed_product_ids=context["valid_product_ids"],
+            allowed_evidence_ids=context["valid_evidence_ids"],
         )
     except LLMValidationError as err:
         return {

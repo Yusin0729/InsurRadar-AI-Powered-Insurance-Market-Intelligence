@@ -7,8 +7,9 @@
    不跨快照使用，也不做模糊比對。
 3. 取出時重新檢查：引用必須存在於目前快照且屬於保存的檢索片段，檢索片段須仍是
    目前快照原文的連續子片段（沿用 rag_service.validate_retrieved_items）；
-   任一不符即視為沒有快取，不顯示。
-4. 使用時機：即時呼叫因暫時性錯誤（503／429 等）失敗時自動改用；或設定
+   回答另重新套用 services/answer_checks.py 的數值、用語檢查；任一不符即視為沒有快取，不顯示。
+   只缺「非保證」註記的舊回答，顯示時補上與即時回答相同的固定註記（不改快取檔、不改數字）。
+4. 使用時機：即時呼叫因暫時性錯誤（503／429、逾時）或斷線失敗時自動改用；或設定
    INSURRADAR_DEMO_CACHE=1 時優先使用（命中才用，未命中照常即時呼叫）。
 5. 回傳結果帶 from_cache、cache_created_at、cache_model、cache_reason，UI 必須明確標示。
 
@@ -25,7 +26,8 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from services.gemini_retry import BUSY_MESSAGE, is_transient
+from services.answer_checks import answer_issues, ensure_rate_note
+from services.gemini_retry import BUSY_MESSAGE, NETWORK_MESSAGE, is_transient
 from services.rag_service import answer_rag_query, validate_retrieved_items
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -56,8 +58,8 @@ def cache_forced() -> bool:
     return (os.getenv(DEMO_CACHE_ENV) or "").strip() == "1"
 
 
-def is_cacheable(result: dict[str, Any]) -> bool:
-    """只收錄已通過引用驗證的成功或資料不足結果。"""
+def is_cacheable(result: dict[str, Any], dataset: dict[str, Any] | None = None) -> bool:
+    """只收錄已通過引用驗證的成功或資料不足結果；提供 dataset 時一併重做內容檢查。"""
     if not isinstance(result, dict) or result.get("status") not in CACHEABLE_STATUSES:
         return False
     if result.get("verification_passed") is not True:
@@ -68,6 +70,10 @@ def is_cacheable(result: dict[str, Any]) -> bool:
         return False
     if not isinstance(result.get("answer"), str) or not result["answer"].strip():
         return False
+    if dataset is not None:
+        if any(not isinstance(cid, str) for cid in citations) or answer_issues(
+                result["answer"], dataset, citations, result.get("query") or ""):
+            return False
     if result["status"] == "success":
         retrieved_ids = {item.get("evidence_id") for item in retrieved if isinstance(item, dict)}
         return bool(citations) and all(cid in retrieved_ids for cid in citations)
@@ -125,7 +131,7 @@ def lookup(question: str, dataset: dict[str, Any], path: Path | str | None = Non
         if entry.get("dataset_id") != dataset_id or entry.get("question") != key:
             continue
         retrieved = entry.get("retrieved_evidence")
-        if not is_cacheable({**entry, "query": key}) or not isinstance(retrieved, list):
+        if not is_cacheable({**entry, "query": key}, dataset) or not isinstance(retrieved, list):
             return None
         checked = validate_retrieved_items(retrieved, dataset, max(len(retrieved), 1))
         if len(checked) != len(retrieved):
@@ -133,14 +139,15 @@ def lookup(question: str, dataset: dict[str, Any], path: Path | str | None = Non
         evidence_ids = {item["evidence_id"] for item in dataset.get("evidence", [])}
         if any(cid not in evidence_ids for cid in entry["citations"]):
             return None
-        return {**entry, "retrieved_evidence": checked}
+        return {**entry, "answer": ensure_rate_note(entry["answer"]), "retrieved_evidence": checked}
     return None
 
 
 def _is_transient_failure(result: dict[str, Any]) -> bool:
+    """即時呼叫是否因忙碌、逾時或斷線而失敗（可退回快取）。"""
     if not isinstance(result, dict) or result.get("status") != "error":
         return False
-    if result.get("answer") == BUSY_MESSAGE:
+    if result.get("answer") in (BUSY_MESSAGE, NETWORK_MESSAGE):
         return True
     message = result.get("error_message")
     return bool(message) and is_transient(RuntimeError(message))

@@ -118,8 +118,8 @@ def format_retrieved_context(retrieved_items: list[dict[str, Any]]) -> tuple[str
         allowed_ids.append(eid)
         title = item.get("source_title", "未命名依據")
         version = f"版本:{item.get('document_version')}" if item.get("document_version") else ""
-        # 頁碼與章節都要給模型：章節常載明「保證」或「假設宣告利率 X%」等性質，
-        # 只給頁碼時模型分不出保證值與非保證試算值。
+        # 頁碼與章節都要給模型：章節常載明欄位名稱（如「基本保險金額」欄）或「假設宣告利率 X%」，
+        # 只給頁碼時模型分不出基本保險金額欄的數值與含分享金的非保證試算值。
         page = f"頁碼:{item['page']}" if item.get("page") else ""
         section = f"章節:{item['section']}" if item.get("section") else ""
         location = "，".join(filter(None, [page, section])) or "頁碼/章節:未註明"

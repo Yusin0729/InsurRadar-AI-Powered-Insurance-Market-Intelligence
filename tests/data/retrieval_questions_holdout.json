@@ -1,6 +1,6 @@
 {
-  "description": "檢索改善用的保留題（holdout）：在調整排序之前寫定、不依結果修改，用來確認改善不是只對 retrieval_questions.json 有效。只放問題與預期證據 ID。",
-  "dataset_hint": "real_2026_11_05_v3",
+  "description": "檢索改善用的保留題（holdout）：在調整排序之前寫定、不依結果修改，用來確認改善不是只對 retrieval_questions.json 有效。2026-12-02 僅因資料更正修改：h01、h03、h04 的預期證據，以及 h06、h10 拿掉原文沒有的「保證」。只放問題與預期證據 ID。",
+  "dataset_hint": "candidate_2026_12_02_v7",
   "questions": [
     {
       "qid": "h01",
@@ -8,7 +8,7 @@
       "product_id": "prd_fbo",
       "topic": "宣告利率（最新月份）",
       "expected_evidence_ids": [
-        "ev_rate_fbo_202611"
+        "ev_rate_fbo_202612"
       ]
     },
     {
@@ -26,7 +26,8 @@
       "product_id": "prd_u09r0",
       "topic": "最低投保金額",
       "expected_evidence_ids": [
-        "E4"
+        "E4",
+        "ev_u09r0_page_limits"
       ]
     },
     {
@@ -35,7 +36,8 @@
       "product_id": "prd_fbo",
       "topic": "最低投保金額",
       "expected_evidence_ids": [
-        "E14"
+        "E14",
+        "ev_fbo_dm_p4_limits"
       ]
     },
     {
@@ -49,7 +51,7 @@
     },
     {
       "qid": "h06",
-      "question": "超美利繳費期滿第 6 年末的保證解約金",
+      "question": "超美利繳費期滿第 6 年末的解約金",
       "product_id": "prd_u09r0",
       "topic": "解約金",
       "expected_evidence_ids": [
@@ -85,7 +87,7 @@
     },
     {
       "qid": "h10",
-      "question": "超美利第 20 保單年度末保證解約金",
+      "question": "超美利第 20 保單年度末解約金",
       "product_id": "prd_u09r0",
       "topic": "解約金",
       "expected_evidence_ids": [

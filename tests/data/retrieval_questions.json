@@ -1,6 +1,6 @@
 {
   "description": "檢索評估用測試問題（10/31 任務）。只放問題與預期證據 ID，不放原文；原文在 data/real/dataset.json（不進 Git）。expected_evidence_ids 任一出現在前 k 筆即算命中。",
-  "dataset_hint": "real_2026_11_05_v3（E 系列為 B 組人工證據；doc_* 為 PDF 段落證據，出現於 v3 起）",
+  "dataset_hint": "candidate_2026_12_02_v7（預期證據對應此候選快照；用 real_2026_11_05_v4 評估時 q01 會未命中）",
   "questions": [
     {
       "qid": "q01",
@@ -8,7 +8,7 @@
       "product_id": "prd_acupl",
       "topic": "宣告利率（最新月份）",
       "expected_evidence_ids": [
-        "ev_rate_acupl_202611"
+        "ev_rate_acupl_202612"
       ]
     },
     {
@@ -77,9 +77,9 @@
     },
     {
       "qid": "q09",
-      "question": "超美利第 10 保單年度末的保證解約金是多少？",
+      "question": "超美利第 10 保單年度末的解約金是多少？",
       "product_id": "prd_u09r0",
-      "topic": "解約金（保證，基本保額）",
+      "topic": "解約金（範例表基本保險金額欄）",
       "expected_evidence_ids": [
         "E9"
       ]
@@ -91,7 +91,6 @@
       "topic": "年繳費率",
       "expected_evidence_ids": [
         "E1",
-        "E2",
         "doc_acupl_dm_2026_06_p004_003"
       ]
     }

@@ -13,11 +13,15 @@
 5. 商品歸屬（ownership_issues）：能明確判斷屬於哪個商品的百分比與年齡，還須出現在該商品（或沒有商品
    關聯）的被引用證據，避免把甲商品的利率說成乙商品的。歸屬不明（「分別為」、先寫數值再寫商品、
    比較語氣、否定語氣）一律不判斷，寧可漏判也不誤擋。
+6. 年期歸屬（term_issues）：年齡須符合該年期的投保規則，百分比須符合證據中該年期的數值；
+   只攔「正好是另一個年期的數值」的對調，商品或年期不明時不判斷。
+7. 名目（label_issues）：把預定利率的數值說成增值回饋分享金屬內容錯誤。
 二、禁用字詞（forbidden_issues）：FORBIDDEN_TERMS 為明確清單；同一分句內有否定或免責語
    （不是、並非、無法、不提供…）才放行，「非常、不僅、無疑、而是」等不算否定。
 三、非保證註記（ensure_rate_note）：提到宣告利率數值卻沒有「非保證」且「可能調整」時，由程式補上
    固定註記 RATE_NOTE，不攔截整則回答、也不改動任何數字與原句（Demo 穩定優先，且註記本身恆為真）。
-   把宣告利率說成保證則屬內容錯誤，由 guarantee_issues 攔截。
+   把宣告利率說成保證則屬內容錯誤，由 guarantee_issues 攔截。提到增值回饋分享金同樣補 BONUS_NOTE。
+四、保證解約金（surrender_guarantee_issues）：被引用證據沒有標示保證時，不得把解約金或現金價值稱為保證。
 
 外部套件：無。
 """
@@ -34,6 +38,8 @@ from services.c_rerank import product_aliases
 
 RATE_NOTE = "（非保證，可能調整）"
 ASSUMED_NOTE = "（非保證試算）"
+BONUS = "增值回饋分享金"
+BONUS_NOTE = "（增值回饋分享金非保證。）"
 
 # ---------------------------------------------------------------------------
 # 文字正規化
@@ -434,6 +440,115 @@ def ownership_issues(text: str, dataset: dict[str, Any], evidence_ids: Iterable[
 
 
 # ---------------------------------------------------------------------------
+# 年期歸屬與名目
+# ---------------------------------------------------------------------------
+_TERM_GROUP = re.compile(r"(?<![\d.])\d{1,2}(?:\s*年?\s*(?:/|、|及|和|與|或)\s*\d{1,2})*\s*年\s*(?:期|繳)")
+_AFTER_VALUE = re.compile(r"\s*(?:%|足?歲)?\s*[（(]\s*")
+
+
+def _values_by_term(text: str) -> list[tuple[Number, frozenset]]:
+    """(百分比或年齡, 所屬年期)；取同一分號段內數字前最近的一組年期，或緊接數字後括號內的年期。"""
+    result = []
+    for segment in re.finditer(r"[^。！？\n；;]+", text):
+        groups = [(m.start() + segment.start(), m.end() + segment.start(),
+                   frozenset(int(v) for v in re.findall(r"\d+", m.group(0))))
+                  for m in _TERM_GROUP.finditer(segment.group(0))]
+        values = [n for n in extract_numbers(text)
+                  if n.kind in ("percent", "age") and segment.start() <= n.start < segment.end()]
+        trailing: dict[int, int] = {}  # 年期位置 → 所屬數字位置
+        for value in values:
+            lead = _AFTER_VALUE.match(text, value.end)
+            if lead:
+                trailing.update({start: value.start for start, _, _ in groups if start == lead.end()})
+        position, current = segment.start(), frozenset()
+        for value in values:
+            own = [terms for start, _, terms in groups if trailing.get(start) == value.start]
+            between = [terms for start, end, terms in groups
+                       if start not in trailing and position <= start and end <= value.start]
+            current = frozenset().union(*between) if between else current
+            terms = own[0] if own else current
+            if terms:
+                result.append((value, terms))
+            position = value.end
+    return result
+
+
+def term_issues(text: str, dataset: dict[str, Any], evidence_ids: Iterable[str], query: str = "") -> list[str]:
+    """年齡或百分比正好是同商品「另一個年期」的數值時回報；無法判斷商品或年期時不判斷。"""
+    cited = set(evidence_ids)
+    text = normalize(text)
+    evidence = [e for e in dataset.get("evidence", []) if e["evidence_id"] in cited]
+    single = {pid for e in evidence for pid in e.get("product_ids") or []}
+    names = text.lower()
+    for item in evidence:
+        names = names.replace(item["evidence_id"].lower(), " " * len(item["evidence_id"]))
+    owners = {number.start: owner for number, owner in
+              _owned_numbers(_mask(text, build_source(dataset, cited)), names, product_aliases(dataset))}
+    asked = Source()
+    asked.add_text(query)
+    rules = {p["product_id"]: p.get("eligibility_rules") or [] for p in dataset.get("products", [])}
+    issues = []
+    for number, terms in _values_by_term(text):
+        owner = owners.get(number.start) or single
+        sentence = _span(text, number.start, number.end, "。！？\n")
+        clause = _span(text, number.start, number.end, "，。！？\n；")
+        if (len(owner) != 1 or _PAIRED.search(sentence) or re.search(r"另[一外]|其他|其它", clause)
+                or _NEGATION.search(clause) or is_difference(text, number)):
+            continue
+        pid = next(iter(owner))
+        by_term: dict[int, set] = {}
+        if number.kind == "age":
+            if number.value in asked.ages:
+                continue
+            for rule in rules.get(pid, []):
+                bounds = {Decimal(rule[k]) for k in ("min_issue_age", "max_issue_age") if rule.get(k) is not None}
+                by_term.setdefault(rule.get("payment_term_years"), set()).update(bounds)
+        else:
+            for item in evidence:
+                if pid in (item.get("product_ids") or []):
+                    for value, value_terms in _values_by_term(normalize(item.get("excerpt") or "")):
+                        if value.kind == "percent":
+                            for term in value_terms:
+                                by_term.setdefault(term, set()).add(value.value)
+        if not terms & set(by_term) or any(number.value in by_term.get(t, set()) for t in terms):
+            continue
+        if any(number.value in values for t, values in by_term.items() if t not in terms):
+            shown = "、".join(str(t) for t in sorted(terms))
+            issues.append(f"{_KIND_LABELS[number.kind]} {number.raw}{_KIND_UNITS[number.kind]} 不屬於 {shown} 年期")
+    return list(dict.fromkeys(issues))
+
+
+_RATE_LABEL = re.compile(r"預定利率|宣告利率|增值回饋分享金|折扣|(?:貸款|借款)利率")
+_BONUS_AFTER = re.compile(rf"\s*%\s*(?:的|之)?\s*{BONUS}")
+
+
+def _is_bonus_value(text: str, number: Number) -> bool:
+    """百分比最近的名目是增值回饋分享金。"""
+    if _BONUS_AFTER.match(text, number.end):
+        return True
+    start = max(text.rfind(mark, 0, number.start) for mark in "。！？\n") + 1
+    labels = list(_RATE_LABEL.finditer(text, start, number.start))
+    return bool(labels) and labels[-1].group(0) == BONUS
+
+
+def label_issues(text: str, dataset: dict[str, Any], evidence_ids: Iterable[str]) -> list[str]:
+    """稱為增值回饋分享金的百分比，須有證據以此名目列出該值，且該證據章節不是預定利率。"""
+    cited, text = set(evidence_ids), normalize(text)
+    supported: set = set()
+    for item in dataset.get("evidence", []):
+        if item["evidence_id"] in cited and "預定利率" not in (item.get("section") or ""):
+            excerpt = normalize(item.get("excerpt") or "")
+            supported |= {n.value for n in extract_numbers(excerpt)
+                          if n.kind == "percent" and _is_bonus_value(excerpt, n)}
+    issues = []
+    for number in extract_numbers(text):
+        if (number.kind == "percent" and _is_bonus_value(text, number) and number.value not in supported
+                and not _NEGATION.search(_span(text, number.start, number.end, "，。！？\n；"))):
+            issues.append(f"將 {number.raw}% 稱為{BONUS}，被引用的證據未以此名目列示")
+    return list(dict.fromkeys(issues))
+
+
+# ---------------------------------------------------------------------------
 # 禁用字詞
 # ---------------------------------------------------------------------------
 FORBIDDEN_TERMS = (
@@ -544,6 +659,9 @@ def ensure_rate_note(text: str) -> str:
     if ("宣告利率" in noted and _has_rate_value(noted)
             and not has_rate_note(noted, assumed=_assumed_only(noted))):  # 表格或跨句敘述的保底
         noted = noted.rstrip() + "\n（宣告利率非保證，可能調整。）"
+    mentions = [s for line in noted.split("\n") for s in _sentences(line) if BONUS in s]
+    if mentions and not any(_NON_GUARANTEED.search(s) for s in mentions):
+        noted = noted.rstrip() + "\n" + BONUS_NOTE
     return noted
 
 
@@ -554,9 +672,39 @@ def guarantee_issues(text: str) -> list[str]:
             continue
         sentence = _NON_GUARANTEED.sub("　", sentence)
         for match in _GUARANTEE_CLAIM.finditer(sentence):
-            if not re.search(r"(?:不是|並非|非|不會|不代表|未必)[^，。；]{0,4}$", sentence[:match.start()]):
+            if not re.search(r"(?:不是|並非|非|不會|不代表|未(?!來)|沒有|無法)[^，。；]{0,4}$", sentence[:match.start()]):
                 return ["將宣告利率描述為保證或固定不變"]
     return []
+
+
+_SURRENDER = r"(?:解約金|現金價值)"
+_SURRENDER_CLAIM = re.compile(
+    rf"保證(?:的|之)?[^，。；！？\n\d]{{0,6}}{_SURRENDER}|{_SURRENDER}[^，。；！？\n]{{0,24}}(?:為|是|屬於?|有|受)\s*保證"
+    rf"|{_SURRENDER}\s*[（(]\s*保證")
+_UNCLEAR_GUARANTEE = re.compile(r"(?:未|沒有|並無|無法|並非|不是|不代表|不等於|是否)[^，。；！？\n]{0,12}保證")
+
+
+def surrender_guarantee_issues(text: str, dataset: dict[str, Any], evidence_ids: Iterable[str]) -> list[str]:
+    """被引用證據（原文或章節）沒有把解約金標示為保證時，回答不得自行稱為保證。"""
+    cited = set(evidence_ids)
+    for item in dataset.get("evidence", []):
+        if item["evidence_id"] in cited:
+            for part in (item.get("excerpt"), item.get("section")):
+                if _SURRENDER_CLAIM.search(_NON_GUARANTEED.sub("　", part or "")):
+                    return []
+    for sentence in (s for line in text.split("\n") for s in _sentences(line)):
+        sentence = _NON_GUARANTEED.sub("　", sentence)
+        # 「原文未標示為保證解約金」是正確說明
+        if _SURRENDER_CLAIM.search(sentence) and not _UNCLEAR_GUARANTEE.search(sentence):
+            return ["將解約金或現金價值稱為保證，被引用的證據未如此標示"]
+    return []
+
+
+def meaning_issues(text: str, dataset: dict[str, Any], evidence_ids: Iterable[str], query: str = "") -> list[str]:
+    """年期、名目與保證性質的檢查；問答與 AI 觀察共用。"""
+    cited = list(evidence_ids)
+    return (term_issues(text, dataset, cited, query) + label_issues(text, dataset, cited)
+            + surrender_guarantee_issues(text, dataset, cited))
 
 
 # ---------------------------------------------------------------------------
@@ -572,6 +720,9 @@ def answer_issues(answer: str, dataset: dict[str, Any], citations: Iterable[str]
         owners = ownership_issues(answer, dataset, citations, query)
         if owners:
             reasons.append("回答中的" + "；".join(owners))
+    meanings = meaning_issues(answer, dataset, citations, query)
+    if meanings:
+        reasons.append("回答" + "；".join(meanings))
     terms = forbidden_issues(answer, [p.get("product_name") for p in dataset.get("products", [])])
     if terms:
         reasons.append("回答使用禁用字詞：" + "、".join(terms))

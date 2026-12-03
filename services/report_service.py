@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-from services.data_service import get_products, get_declared_rates, get_insights, get_news, get_evidence
+from services.data_service import format_benefits, get_products, get_declared_rates, get_insights, get_news, get_evidence
 from services.validation import validate_insight_evidence
 
 
@@ -116,7 +116,7 @@ def build_markdown_report(dataset, state, *, generated_at):
         for key, label in (("product_id", "商品 ID"), ("company_name", "公司"), ("product_name", "名稱"),
                            ("currency", "幣別"), ("benefits", "保障特色"), ("channels", "通路"),
                            ("launched_on", "上市日期"), ("discontinued_on", "停售日期（缺值不代表仍在售）")):
-            field(label, product.get(key))
+            field(label, format_benefits(product) if key == "benefits" else product.get(key))
         cite(product.get("evidence_ids", []))
         for rule in product.get("eligibility_rules", []):
             field("投保規則", json.dumps({k: rule.get(k) for k in

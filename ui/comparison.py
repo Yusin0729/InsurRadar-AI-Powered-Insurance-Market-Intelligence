@@ -4,7 +4,9 @@ import re
 
 import streamlit as st
 
-from services.data_service import get_declared_rates, get_rate_changes
+from services.data_service import (
+    format_benefits, get_declared_rates, get_rate_changes, is_acceptance_unconfirmed,
+)
 from ui.common import format_term, get_filtered_products
 from ui.evidence import evidence_button
 from ui.rates import format_points, format_rate, product_labels, render_rate_section
@@ -24,8 +26,10 @@ def product_rows(products):
     return [{
         "商品 ID": item["product_id"], "保險公司": item["company_name"],
         "商品名稱": item["product_name"], "幣別": item["currency"],
-        "繳費年期與投保年齡": "；".join(map(format_rule, item["eligibility_rules"])) or "資料待補",
-        "保障特色": "；".join(item["benefits"]) or "資料待補",
+        "繳費年期與投保年齡": "；".join(
+            format_rule(rule) + ("（未確認受理）" if is_acceptance_unconfirmed(rule) else "")
+            for rule in item["eligibility_rules"]) or "資料待補",
+        "保障特色": format_benefits(item) or "資料待補",
         "通路": "；".join(item["channels"]) or "資料待補",
         "商品證據 ID": "、".join(item["evidence_ids"]) or "資料待補",
     } for item in products]
@@ -99,7 +103,7 @@ def side_by_side(products, rates, changes, period_month):
             "與上月差": numbered_lines([difference(rate) for rate in records]) if records else "資料不足",
             "利率適用條件": numbered_lines([display_text(rate["applicable_conditions"]) for rate in records]),
             "利率生效期間": numbered_lines([effective_period(rate) for rate in records]),
-            "保障特色": escape_markdown("；".join(product["benefits"])) or "資料待補",
+            "保障特色": escape_markdown(format_benefits(product)) or "資料待補",
             "銷售通路": escape_markdown("；".join(product["channels"])) or "資料待補",
             "上市日期": display_text(product["launched_on"]),
             "停售日期": product["discontinued_on"] or "未提供（不據此推定仍在售）",
@@ -147,7 +151,7 @@ def render_product_detail(product, rates, period_month, dataset):
     st.caption(f"商品 ID：{product['product_id']}｜{product['company_name']}｜{product['currency']}")
     left, right = st.columns(2)
     left.write("**保障特色**")
-    left.write("；".join(product["benefits"]) or "資料待補")
+    left.write(escape_markdown(format_benefits(product)) or "資料待補")
     right.write("**銷售通路**")
     right.write("；".join(product["channels"]) or "資料待補")
     st.write(f"上市日期：{display_text(product['launched_on'])}")
@@ -206,6 +210,8 @@ def render_comparison(dataset):
         return
     st.subheader("商品清單")
     st.caption("每條年期與年齡規則分開呈現；未知年齡不視為符合投保條件。")
+    if any(is_acceptance_unconfirmed(rule) for item in products for rule in item["eligibility_rules"]):
+        st.caption("標示「未確認受理」的年期依文件版本登錄，目前是否仍受理投保未確認；篩選結果不代表可投保。")
     st.dataframe(product_rows(products), hide_index=True, width="stretch",
                  column_order=["保險公司", "商品名稱", "幣別", "繳費年期與投保年齡",
                                "保障特色", "通路"],

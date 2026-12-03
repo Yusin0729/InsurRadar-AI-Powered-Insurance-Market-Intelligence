@@ -8,6 +8,15 @@ from ui.evidence import evidence_button, render_insight_review
 PRIORITY_LABELS = {"high": "高", "medium": "中", "low": "低"}
 STATUS_LABELS = {"open": "待處理", "in_review": "複核中", "resolved": "已結案"}
 PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+# 待補欄位代號沿用 B 組工作簿；csv_y*_guaranteed 的原文未標示保證，顯示時改用欄名。
+MISSING_FIELD_LABELS = {
+    "annual_premium": "年繳保費", "sum_assured": "基本保險金額",
+    "csv_y6_guaranteed": "第 6 年末解約金（基本保險金額欄）",
+    "csv_y10_guaranteed": "第 10 年末解約金（基本保險金額欄）",
+    "csv_y20_guaranteed": "第 20 年末解約金（基本保險金額欄）",
+    "csv_y10_projected": "第 10 年末解約金合計（非保證試算）",
+    "death_benefit_y10": "第 10 年末身故保險金（非保證試算）",
+}
 
 
 def render_insight_card(dataset, insight, *, source_kind="insight", card_key="insight_card"):
@@ -42,7 +51,7 @@ def render_investigations(dataset, investigations, *, detailed=False):
             st.write(item["reason"])
             if detailed:
                 st.caption("關聯商品 ID：" + ("、".join(item["product_ids"]) or "未提供商品關聯"))
-            st.caption("待補欄位：" + ("、".join(item["missing_fields"]) or "未列出"))
+            st.caption("待補欄位：" + ("、".join(MISSING_FIELD_LABELS.get(name, name) for name in item["missing_fields"]) or "未列出"))
             st.write("建議處理：" + item["suggested_action"])
             if detailed:
                 st.caption("引用證據 ID：" + ("、".join(item["evidence_ids"]) or "未提供引用"))

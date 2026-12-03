@@ -153,6 +153,21 @@ def get_products(
     return deepcopy(result)
 
 
+NON_GUARANTEED_BENEFIT = "增值回饋分享金"
+UNCONFIRMED_ACCEPTANCE = "是否仍受理投保未確認"
+
+
+def format_benefits(product: dict) -> str:
+    """保障特色的顯示文字；增值回饋分享金統一加註非保證，不改寫快照原值。"""
+    return "；".join(f"{item}（非保證）" if item.strip() == NON_GUARANTEED_BENEFIT else item
+                     for item in product["benefits"])
+
+
+def is_acceptance_unconfirmed(rule: dict) -> bool:
+    """投保規則的條件是否註明目前受理狀態未確認。"""
+    return UNCONFIRMED_ACCEPTANCE in (rule.get("conditions") or "")
+
+
 def get_declared_rates(dataset: dict, *, product_ids=None, period_month: str | None = None) -> list[dict]:
     """精確篩選宣告利率月份，保留缺值及所有適用條件，不排名、不沿用月份。"""
     products = _filter_ids(product_ids, "product_ids")

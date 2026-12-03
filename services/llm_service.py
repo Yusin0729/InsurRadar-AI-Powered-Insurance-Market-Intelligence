@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from services.answer_checks import (
     RATE_NOTE, build_source, declared_rate_issues, ensure_rate_note, forbidden_issues, guarantee_issues,
-    has_rate_note, number_issues,
+    has_rate_note, meaning_issues, number_issues,
 )
 from services.c_rerank import product_aliases
 from services.gemini_retry import ANALYSIS_TIMEOUT, friendly_message, make_client, with_retry
@@ -185,7 +185,7 @@ def prepare_analysis_context(dataset: dict[str, Any], *, product_ids: list[str] 
     evidence_lines = []
     for e in evidence:
         excerpt = e["excerpt"].strip().replace("\n", " ")
-        # 頁碼與章節都要給模型：章節常載明「保證」或「假設宣告利率 X%」等性質（與 rag_service 相同）。
+        # 頁碼與章節都要給模型：章節常載明欄位名稱或「假設宣告利率 X%」等性質（與 rag_service 相同）。
         location = "，".join(filter(None, [f"頁碼:{e['page']}" if e.get("page") else "",
                                            f"章節:{e['section']}" if e.get("section") else ""]))
         evidence_lines.append(
@@ -227,7 +227,7 @@ def _is_id_list(value: Any) -> bool:
 def _noted_statement(title: str, statement: str) -> str:
     """缺少非保證註記時補在陳述中；利率數值只出現在標題時，於陳述末補上。"""
     noted = ensure_rate_note(statement)
-    if ensure_rate_note(title) != title and not has_rate_note(noted):
+    if "宣告利率" in title and ensure_rate_note(title) != title and not has_rate_note(noted):
         noted += RATE_NOTE
     return noted
 
@@ -320,6 +320,7 @@ def validate_and_sanitize_insights(
                 numbers = number_issues(full_text, source, skip_percent=True)
                 if numbers:
                     rejection_reasons.append("陳述中的" + "、".join(numbers) + "未出現在引用證據或商品資料")
+                rejection_reasons.extend(f"陳述{issue}" for issue in meaning_issues(full_text, dataset, evidence_ids))
             terms = forbidden_issues(full_text, product_names)
             if terms:
                 rejection_reasons.append("使用禁用字詞：" + "、".join(terms))

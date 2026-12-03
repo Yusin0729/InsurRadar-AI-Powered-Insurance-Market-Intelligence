@@ -1,4 +1,4 @@
-# InsurRadar 交接（2026-12-02）
+# InsurRadar 交接（2026-12-03 更新）
 
 給接手的 A／B／C／D 組同學或開發 agent。本檔是目前狀態的總覽；前端、RAG 的歷史細節看 `docs/HANDOFF.md`，資料管線看 `docs/C_DATA_GUIDE.md`，協作規則看 `AGENTS.md`（動手前必讀）。
 
@@ -6,24 +6,22 @@
 
 | 項目 | 狀態 |
 | --- | --- |
-| 分支 | `dev`，比 `origin/dev` 多 2 個 commit（`e5258b5`、`2b9825f`），尚未 push |
-| 未 commit | 2026-12-02 的修改：17 個檔案，加上新檔 `tests/test_stage5_data_meaning.py` 與本檔 |
-| 測試 | 338 項全部通過（2026-12-02，未連網） |
-| 正式快照 | 仍是 `real_2026_11_05_v4`，沒有動過 |
-| 候選快照 | `candidate_2026_12_02_v7`，驗證 0 錯誤、466 提示，**尚未採用** |
-| 人工複核 | 437 筆證據全部是「未複核」，沒有任何人簽核過 |
-| 真實 Gemini | 新的 Prompt 和回答檢查**還沒用真實 Gemini 測過** |
+| 分支 | `dev`，已 push 到 `origin/dev` |
+| 測試 | 338 項全部通過（2026-12-03，在 v7 上執行，未連網） |
+| 正式快照 | **`candidate_2026_12_02_v7`**（2026-12-03 採用）；v4 備份在 `data/real/handoff/dataset.v4_before_v7.json` |
+| 索引與快取 | v7 索引 464 個片段；8 題 Demo 快取已用真實 Gemini 重產 |
+| 人工複核 | 437 筆證據全部是「未複核」，沒有任何人簽核過，畫面如實顯示「待複核」 |
+| 真實 Gemini | RAG 問答 8 題已測（見第五節）；**AI 重點觀察還沒用真實 Gemini 測過** |
 
-`Paris Hackathon.code-workspace` 是個人工作區檔，不要 commit。
+`Paris Hackathon.code-workspace` 是個人工作區檔，不要 commit。`data/real/` 不在 Git 裡，別台機器要跑 v7 需另外複製整個資料夾。
 
 ## 二、Demo 前一定要知道
 
-現在跑的是 v4，有兩題不能直接展示：
+8 題快取都可以展示（題目須一字不差，見 README「Demo 流程」）。
 
-1. **「哪些保險商品提供 6 年期繳費方案？」** v4 的快取把 2.25% 說成增值回饋分享金。富邦官網 DM 第 3 頁和條款第十二條寫的是預定利率，所以這筆快取已被程式擋下，會改成即時呼叫 Gemini。
-2. **「超美利第 10 年末的解約金是多少？」** 題目拿掉了「保證」，因為台灣人壽 DM 那一欄沒有這兩個字。新題目還沒有快取。舊題目若一字不差輸入，v4 仍會顯示舊的「保證」回答，**不要輸入**。
-
-其餘 6 題快取照常可用。採用 v7 並重產快取後，這兩題就會正常（見第五節）。
+- 「哪些保險商品提供 6 年期繳費方案？」已不再出現 2.25%。
+- 「超美利第 10 年末的解約金是多少？」答 305,291.60，352,216.45 標為非保證試算（假設宣告利率 4.20%）。舊題目（含「保證」）在 v7 沒有快取，不要輸入。
+- 「各家美元保單投保年齡限制為何？」只列南山 6 年期（0～75 歲），沒提 v7 補上的 10 年期。南山 10 年期是否仍受理投保尚未確認，照此回答即可。
 
 ## 三、已完成
 
@@ -31,16 +29,17 @@
 | --- | --- | --- |
 | 階段 1 | 畫面與觀察 ID 的錯誤、證據視窗、索引失敗復原、Gemini 逾時與重試 | `e5258b5` |
 | 階段 1 補強～4 | 斷線提示與快取備援、回答數值檢查、快照快取、利率走勢與並排比較、側欄條件、B 組校對工具 | `2b9825f` |
-| 12/2 修改 | 「保證解約金」、年期對調、分享金名目的檢查；畫面與報告加註；檢索題與文件更正 | 未 commit |
+| 12/2 修改 | 「保證解約金」、年期對調、分享金名目的檢查；畫面與報告加註；檢索題與文件更正 | `65c94a4` |
 | B 組預審 | 查官網 DM、條款與 12 月利率，逐筆預審校對清單，做出候選 v6 | 不進 Git |
 | 13 項決定 | 由 AI 代為決定，做出候選 v7 | 不進 Git |
+| 採用 v7 | 取代正式快照、重建索引、評估、重產 8 題快取；README 與文件改寫為 v7 | 資料不進 Git；文件見本次 commit |
 
 12/2 這批的重點檔案：
 
 - `services/answer_checks.py`：新增 `term_issues`（年期歸屬）、`label_issues`（分享金名目）、`surrender_guarantee_issues`（保證解約金）、分享金非保證補註。問答、AI 觀察、Demo 快取共用。
 - `services/data_service.py`：`format_benefits`、`is_acceptance_unconfirmed`，供比較頁與報告顯示。快照原值不會被改寫。
 - `ui/cards.py`：待補欄位代號改顯示中文。資料中的代號仍叫 `csv_y*_guaranteed`，沒有改名。
-- `tests/data/retrieval_questions*.json`：預期證據已改成對應 v7。**用 v4 跑評估時 q01、h01 會未命中，這是預期的。**
+- `tests/data/retrieval_questions*.json`：預期證據已改成對應 v7。退回 v4 跑評估時 q01、h01 會未命中，這是預期的。
 
 ## 四、待做：真人工作（B 組）
 
@@ -57,39 +56,39 @@
 
 仍查不到、保持空白的欄位：三家上市日、南山與富邦的通路、利率生效起訖。
 
-## 五、待做：採用 v7
+## 五、已完成：採用 v7（2026-12-03）
 
-需要 Gemini 金鑰，會消耗額度，並把快照片段送到 Gemini。執行前要先取得授權。
-
-**先決定順序**：簽核會產生新的 `dataset_id`（例如 v8），索引和快取又得重做一次。時間夠就先簽核再採用；急著 Demo 就先用 v7，畫面會如實顯示「待複核」。
+v7 在 B 組簽核前先採用，供 Demo 使用；畫面如實顯示「待複核」。B 組簽核後會產生新的 `dataset_id`（例如 v8），屆時要照下列步驟再做一次索引、評估和快取。
 
 ```powershell
-# 1. 備份並取代正式快照
+# 1. 備份並取代正式快照（已執行）
 Copy-Item data/real/dataset.json data/real/handoff/dataset.v4_before_v7.json
+Copy-Item data/real/demo_cache/demo_answers.json data/real/handoff/demo_answers.v4_before_v7.json
 Copy-Item data/real/handoff/stage4/b_decisions/dataset.candidate_v7.json data/real/dataset.json
 
-# 2. 重建索引、評估、重產快取
+# 2. 重建索引、評估、重產快取（已執行；需 Gemini 金鑰，會消耗額度並把快照片段送到 Gemini）
 .venv\Scripts\python.exe -m tools.build_index data/real/dataset.json
 .venv\Scripts\python.exe -m tools.eval_retrieval --offline
 .venv\Scripts\python.exe -m tools.eval_retrieval --offline --questions tests/data/retrieval_questions_holdout.json
+$env:INSURRADAR_DATASET_PATH = "data/real/dataset.json"
 .venv\Scripts\python.exe -B -m tools.build_demo_cache
 ```
 
-採用後確認：
+結果：
 
-- 離線評估應為主題組 10/10（MRR 1.000）、保留題 9/10（MRR 0.800，h09 未命中，v4 就是如此）。
-- 8 題快取全部重產，逐題核對數字、引用和用語。三題宣告利率的最新月份會變成 2026-12。
-- README 與各文件中寫的 `real_2026_11_05_v4`、筆數與評估分數要一起更新。
+- 索引：`data/real/index/candidate_2026_12_02_v7_62d824d524373272.npz`，464 個片段。
+- 檢索評估（k=3）：只用關鍵字為主題組 10/10（MRR 1.000）、保留題 9/10（MRR 0.800，h09 未命中，v4 就是如此）；向量＋關鍵字為主題組 10/10（MRR 1.000）、保留題 10/10（MRR 0.933）。
+- 8 題快取（`gemini-3.5-flash-lite`）全部一次成功且通過回答檢查，沒有誤擋：6 題有答案，「保單貸款利率」「哪一家最好」回資料不足。三題宣告利率的最新月份為 2026-12（南山 4.30%、台灣人壽 4.20%、富邦 4.35%，皆註明非保證）。
 - `data/real/handoff/stage4/b_review/downloads/` 和 `b_review/rates/` **不可刪**，v7 的證據直接指到那裡。
 
-要退回 v4：把備份複製回 `data/real/dataset.json` 即可，原索引與快取都還在。
+要退回 v4：把 `dataset.v4_before_v7.json` 複製回 `data/real/dataset.json`、`demo_answers.v4_before_v7.json` 複製回 `data/real/demo_cache/demo_answers.json`。v4 索引仍在 `data/real/index/`。
 
 ## 六、待做：程式
 
 | 優先 | 項目 |
 | --- | --- |
-| 高 | commit 12/2 的修改 |
-| 高 | 用真實 Gemini 測 8 題以上，看新檢查會不會誤擋 |
+| 高 | 用真實 Gemini 測 AI 重點觀察，看新檢查會不會誤擋（RAG 問答 8 題已測，沒有誤擋） |
+| 高 | 開瀏覽器實際走一遍 Demo 流程（重新整理、連續點按尚未測） |
 | 中 | `tools/scrape_rates.py:45` 的 User-Agent 含專案名稱，改成一般字串 |
 | 中 | RAG 不核對月份與利率是否同一筆：同時引用 8 月與 11 月證據時，「8 月 4.35%」會通過 |
 | 中 | B12：報告的投保規則仍是 JSON、證據區過長（保障特色已改好） |
@@ -116,9 +115,9 @@ Copy-Item data/real/handoff/stage4/b_decisions/dataset.candidate_v7.json data/re
 # 全部測試（約 1 分鐘，不連網）
 .venv\Scripts\python.exe -B -m unittest discover -s tests
 
-# 在不動正式快照的情況下試看 v7（離線，不呼叫嵌入 API；提問仍會呼叫 Gemini）
-$env:INSURRADAR_DATASET_PATH = "data/real/handoff/stage4/b_decisions/dataset.candidate_v7.json"
+# 網路不穩時：離線檢索＋只用快取回答已快取題目
 $env:INSURRADAR_OFFLINE = "1"
+$env:INSURRADAR_DEMO_CACHE = "1"
 .venv\Scripts\python.exe -B -m streamlit run app.py --server.address 127.0.0.1
 ```
 

@@ -257,6 +257,8 @@ python -m tools.build_index data/real/dataset.json
 | 保留題 10 題 | 向量＋關鍵字 | 5/10，MRR 0.45 | 10/10，MRR 0.93 |
 
 v4 的調整後數字與 v3 相同。保留題 h09（超美利條款的預定利率）在只用關鍵字時仍未命中；向量＋關鍵字時排第 3。未針對它調整。
+
+2026-12-03 改用 `candidate_2026_12_02_v7` 後重跑（索引 464 個片段）：原 10 題只用關鍵字 10/10（MRR 1.00）、向量＋關鍵字 10/10（MRR 1.00）；保留題只用關鍵字 9/10（MRR 0.80，h09 未命中）、向量＋關鍵字 10/10（MRR 0.93）。題目的預期證據已改成對應 v7。
 報告：`data/real/processed/eval/retrieval_eval_keyword_20261105_182931.*`、`_182932.*`（關鍵字，原題／保留題），`retrieval_eval_hybrid_20261105_182941.*`、`_182949.*`（向量＋關鍵字，原題／保留題）。
 
 ```powershell
@@ -273,7 +275,7 @@ python -B -m tools.build_demo_cache --refresh "美利大運的宣告利率是多
 - 需要 `.env` 設好 `INSURRADAR_DATASET_PATH`、`GEMINI_API_KEY`、`GEMINI_MODEL`。結果寫到 `data/real/demo_cache/demo_answers.json`，只收錄通過引用驗證的成功或「資料不足」回答。
 - 快取以 `(dataset_id, 題目)` 比對。**每次快照改版（`dataset_id` 改變），都要在 `build_index` 之後重跑本指令**；否則舊快取全部不會命中，現場 Gemini 忙碌時沒有備援答案。
 - 重產後要重新核對每筆回答的數字與引用（核對紀錄見 `docs/BUG_LIST_MVP.md`「Demo 快取核對」）。不要手改快取檔的回答內容；有錯就刪掉該筆或用 `--refresh` 重產。
-- 目前快取：`real_2026_11_05_v4`，8 題（2026-11-05 由 D 產生，C 已核對）。
+- 目前快取：`candidate_2026_12_02_v7`，8 題（2026-12-03 產生，核對見 `docs/BUG_LIST_MVP.md`）。v4 的快取備份在 `data/real/handoff/demo_answers.v4_before_v7.json`。
 
 ## 四之九、人工校對流程與新版快照（`tools/review_queue.py`、`tools/apply_review.py`，2026-12-01 新增）
 

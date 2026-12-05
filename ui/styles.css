@@ -42,6 +42,8 @@
     border-radius: 12px;
 }
 .st-key-evidence_excerpt { border-left: 4px solid #008a66; }
+/* 並排比較表：列名（項目）不換行，避免被擠成直排。 */
+.st-key-side_by_side [data-testid="stTable"] tbody th { white-space: nowrap; min-width: 8.5rem; }
 .st-key-evidence_excerpt p { line-height: 1.8; }
 /* 僅在自訂布局內針對欄容器調整；不依賴生成 class 或 DOM 次序。
    Streamlit 升級時須回歸這兩個 data-testid；失效仍保留原生換行。 */

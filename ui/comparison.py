@@ -145,47 +145,111 @@ def sync_selection(product_ids):
         st.session_state["selected_evidence_ids"] = []
 
 
+def rate_line(rate):
+    """商品詳情的單筆利率摘要；完整欄位與 ID 見並排比較分頁的明細表。"""
+    period = ("" if not rate["effective_from"] and not rate["effective_to"] else
+              f"｜生效 {display_text(rate['effective_from'])} ～ {display_text(rate['effective_to'])}")
+    return (f"- **{format_rate(rate['rate_percent'])}**｜適用條件："
+            f"{escape_markdown(display_text(rate['applicable_conditions']))}{period}")
+
+
 def render_product_detail(product, rates, period_month, dataset):
-    st.subheader("商品詳細資訊")
-    st.write(f"**{product['product_name']}**")
-    st.caption(f"商品 ID：{product['product_id']}｜{product['company_name']}｜{product['currency']}")
+    st.markdown(f"**{escape_markdown(product['product_name'])}**")
+    st.caption(f"{product['company_name']}｜{product['currency']}｜上市日期：{display_text(product['launched_on'])}｜"
+               f"停售日期：{product['discontinued_on'] or '未提供（不據此推定仍在售）'}")
     left, right = st.columns(2)
     left.write("**保障特色**")
     left.write(escape_markdown(format_benefits(product)) or "資料待補")
     right.write("**銷售通路**")
     right.write("；".join(product["channels"]) or "資料待補")
-    st.write(f"上市日期：{display_text(product['launched_on'])}")
-    st.write(f"停售日期：{product['discontinued_on'] or '未提供（不據此推定仍在售）'}")
     st.write("**逐條投保規則**")
     rule_rows = [{
         "繳費年期": format_term(rule["payment_term_years"]),
-        "最低投保年齡": display_text(rule["min_issue_age"]),
-        "最高投保年齡": display_text(rule["max_issue_age"]),
-        "額外條件": display_text(rule["conditions"]),
-        "證據 ID": "、".join(rule["evidence_ids"]) or "資料待補",
+        "投保年齡": f"{display_text(rule['min_issue_age'])}～{display_text(rule['max_issue_age'])} 歲",
+        "額外條件": escape_markdown(display_text(rule["conditions"])),
     } for rule in product["eligibility_rules"]]
     if rule_rows:
-        st.dataframe(rule_rows, hide_index=True, width="stretch")
+        st.table(rule_rows, hide_index=True)
     else:
         st.info("投保條件資料不足。")
-    st.write(f"**指定月份宣告利率：{period_month or '無月份資料'}**")
-    render_rate_table([product], rates, period_month)
     related_rates = [rate for rate in rates if rate["product_id"] == product["product_id"]
                      and rate["period_month"] == period_month]
-    # 完整原文另以可換行文字呈現，避免表格截斷重要的適用限制。
-    for rate in related_rates:
-        st.write(f"適用條件（{rate['rate_id']}）：{display_text(rate['applicable_conditions'])}")
+    st.write(f"**{period_month or '無月份資料'} 宣告利率**")
+    # 適用條件以可換行文字完整呈現，避免表格截斷重要限制。
+    st.markdown("\n".join(rate_line(rate) for rate in related_rates) if related_rates else "該月份無利率紀錄")
     evidence_ids = list(dict.fromkeys([
         *product["evidence_ids"],
         *(eid for rule in product["eligibility_rules"] for eid in rule["evidence_ids"]),
         *(eid for rate in related_rates for eid in rate["evidence_ids"]),
     ]))
     st.session_state["selected_evidence_ids"] = evidence_ids
-    st.caption("關聯證據 ID：" + ("、".join(evidence_ids) or "資料待補"))
     evidence_button(dataset, evidence_ids, source_kind="product", source_id=product["product_id"],
                     label="檢視商品與利率證據")
+    with st.expander("識別碼與引用"):
+        st.caption(f"商品 ID：{product['product_id']}")
+        st.caption("關聯證據 ID：" + ("、".join(evidence_ids) or "資料待補"))
     st.caption("引用存在與模擬複核紀錄，不代表真實市場已驗證結論。" if dataset["data_mode"] == "mock"
                else "引用存在不代表結論已經人工驗證；宣告利率非保證，可能調整。")
+
+
+# 所有比較商品皆為同一句時，改以「—」顯示並於表下說明一次（僅限下列制式文字）。
+REPEATED_PLACEHOLDERS = {"無法比較（上月無相同條件的數值）", "未提供（不據此推定仍在售）",
+                         "資料待補", "資料不足", "該月份無利率紀錄"}
+
+
+def collapse_repeated_rows(columns):
+    """回傳（新欄位, 說明清單）；只在兩個以上商品且整列為同一制式文字時合併。"""
+    if len(columns) < 2:
+        return columns, []
+    repeated = {}
+    for row in next(iter(columns.values())):
+        values = {column[row] for column in columns.values()}
+        if len(values) == 1 and (value := values.pop()) in REPEATED_PLACEHOLDERS:
+            repeated[row] = value
+    collapsed = {name: {row: ("—" if row in repeated else value) for row, value in column.items()}
+                 for name, column in columns.items()}
+    return collapsed, [f"{row}：皆為「{value}」" for row, value in repeated.items()]
+
+
+def render_product_list(products, product_index, rates, period_month, dataset, label):
+    st.caption("每條年期與年齡規則分開呈現；未知年齡不視為符合投保條件。")
+    if any(is_acceptance_unconfirmed(rule) for item in products for rule in item["eligibility_rules"]):
+        st.caption("標示「未確認受理」的年期依文件版本登錄，目前是否仍受理投保未確認；篩選結果不代表可投保。")
+    st.dataframe(product_rows(products), hide_index=True, width="stretch",
+                 column_order=["保險公司", "商品名稱", "幣別", "繳費年期與投保年齡", "通路"],
+                 column_config={"商品名稱": st.column_config.TextColumn(width="medium"),
+                                "繳費年期與投保年齡": st.column_config.TextColumn(width="large")})
+    st.selectbox("選取商品查看詳情", list(product_index), index=None, format_func=label,
+                 placeholder="請選取商品", key="_selected_product_id", on_change=save_selection,
+                 args=("_selected_product_id", "selected_product_id"))
+    selected_id = st.session_state["selected_product_id"]
+    if selected_id is not None:
+        with st.container(border=True, key="product_detail"):
+            render_product_detail(product_index[selected_id], rates, period_month, dataset)
+    else:
+        st.info("請選取商品查看詳情。先前選取若不符合目前條件，會自動清除。")
+
+
+def render_side_by_side(dataset, product_index, rates, period_month, label):
+    product_ids = list(product_index)
+    st.multiselect("選擇比較商品", product_ids, format_func=label,
+                   key="_comparison_product_ids", on_change=save_selection,
+                   args=("_comparison_product_ids", "comparison_product_ids"),
+                   placeholder="全部符合條件商品（可指定）",
+                   help="未指定時展示所有符合篩選條件的商品；指定後也套用於利率走勢與報告匯出。")
+    comparison_ids = st.session_state["comparison_product_ids"] or product_ids
+    compared = [product_index[value] for value in comparison_ids]
+    columns, notes = collapse_repeated_rows(
+        side_by_side(compared, rates, get_rate_changes(dataset, product_ids=comparison_ids), period_month))
+    with st.container(key="side_by_side"):
+        st.table(columns)
+    if notes:
+        st.caption("「—」表示所有比較商品相同：" + "；".join(notes) + "。")
+    st.caption("欄位順序不代表排名。同一商品有多筆年期或適用條件時逐條編號，不合併；"
+               "利率仍須人工核對是否適用目前選定的年期。與上月差以百分點計，只比較相同適用條件。")
+    with st.expander("逐筆利率明細與 ID"):
+        render_rate_table(compared, rates, period_month)
+    return comparison_ids
 
 
 def render_comparison(dataset):
@@ -208,37 +272,12 @@ def render_comparison(dataset):
     if not products:
         st.info("沒有符合條件的商品，請調整或重設側邊欄篩選。")
         return
-    st.subheader("商品清單")
-    st.caption("每條年期與年齡規則分開呈現；未知年齡不視為符合投保條件。")
-    if any(is_acceptance_unconfirmed(rule) for item in products for rule in item["eligibility_rules"]):
-        st.caption("標示「未確認受理」的年期依文件版本登錄，目前是否仍受理投保未確認；篩選結果不代表可投保。")
-    st.dataframe(product_rows(products), hide_index=True, width="stretch",
-                 column_order=["保險公司", "商品名稱", "幣別", "繳費年期與投保年齡",
-                               "保障特色", "通路"],
-                 column_config={"商品名稱": st.column_config.TextColumn(width="large"),
-                                "繳費年期與投保年齡": st.column_config.TextColumn(width="large")})
     label = product_labels(products).get
-    st.multiselect("選擇比較商品", product_ids, format_func=label,
-                   key="_comparison_product_ids", on_change=save_selection,
-                   args=("_comparison_product_ids", "comparison_product_ids"),
-                   placeholder="全部符合條件商品（可指定）",
-                   help="未指定時展示所有符合篩選條件的商品。")
-    comparison_ids = st.session_state["comparison_product_ids"] or product_ids
-    compared = [product_index[value] for value in comparison_ids]
-    st.subheader("指定月份並排比較")
-    st.caption("欄位順序不代表排名。同一商品有多筆年期或適用條件時逐條編號，不合併；"
-               "利率仍須人工核對是否適用目前選定的年期。與上月差以百分點計，只比較相同適用條件。")
-    st.table(side_by_side(compared, rates, get_rate_changes(dataset, product_ids=comparison_ids), period_month))
-    with st.expander("逐筆利率明細與 ID"):
-        render_rate_table(compared, rates, period_month)
-    st.subheader("宣告利率走勢與月增減")
-    render_rate_section(dataset, product_ids=comparison_ids, key="comparison_rate")
-    st.selectbox("選取商品查看詳情", product_ids, index=None, format_func=label,
-                 placeholder="請選取商品", key="_selected_product_id", on_change=save_selection,
-                 args=("_selected_product_id", "selected_product_id"))
-    selected_id = st.session_state["selected_product_id"]
-    if selected_id is not None:
-        with st.container(border=True, key="product_detail"):
-            render_product_detail(product_index[selected_id], rates, period_month, dataset)
-    else:
-        st.info("請選取商品查看詳情。先前選取若不符合目前條件，會自動清除。")
+    # 分頁內容皆會執行（Streamlit tabs 不延遲渲染），報告與測試依賴的狀態不受分頁切換影響。
+    list_tab, compare_tab, trend_tab = st.tabs(["商品清單", "並排比較", "利率走勢"])
+    with list_tab:
+        render_product_list(products, product_index, rates, period_month, dataset, label)
+    with compare_tab:
+        comparison_ids = render_side_by_side(dataset, product_index, rates, period_month, label)
+    with trend_tab:
+        render_rate_section(dataset, product_ids=comparison_ids, key="comparison_rate")

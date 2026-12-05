@@ -8,7 +8,7 @@ import streamlit as st
 
 from services.data_service import get_insights, get_investigations, get_news, get_products
 from services.llm_service import get_gemini_config, run_ai_analysis
-from ui.cards import render_insight_card, render_investigations
+from ui.cards import format_datetime, render_insight_card, render_investigations
 from ui.common import render_page_header
 from ui.evidence import evidence_button
 from ui.rates import render_rate_summary
@@ -49,7 +49,7 @@ def render_news_item(dataset, item):
     with st.container(border=True, key=f"news_card_{item['news_id']}"):
         st.write(f"**{item['title']}**")
         st.caption(f"{CATEGORY_LABELS[item['category']]}｜{item['publisher'] or '發布者待補'}｜"
-                   f"{item['published_at'] or '發佈日期待確認'}")
+                   f"{format_datetime(item['published_at'], '發佈日期待確認')}")
         for point in item["summary_points"]:
             st.write(point["text"])
             st.caption("摘要引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))

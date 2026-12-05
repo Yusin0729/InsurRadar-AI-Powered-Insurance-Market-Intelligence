@@ -111,7 +111,7 @@ def render_data_status(dataset, notices):
         st.caption(f"資料基準：{as_of}")
         with st.expander(f"資料說明與待補提示（{total} 項）" if total else "資料說明"):
             if dataset["data_mode"] == "mock":
-                st.warning(f"Mock Data／模擬資料：{dataset['mock_notice']}")
+                st.warning(dataset["mock_notice"])
             else:
                 st.info("目前載入真實資料快照；資料完整性不代表已人工確認結論。")
             st.caption(f"資料集：{dataset['dataset_id']}")

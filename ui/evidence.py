@@ -32,8 +32,9 @@ def begin_evidence_run():
 
 def evidence_button(dataset, evidence_ids, *, source_kind, source_id, label="檢視證據"):
     """只在當次點擊提出開窗要求，集中於入口呼叫一次 st.dialog。"""
+    # 次要樣式：卡片上可能並列多顆，不與頁面主要操作搶焦點。
     if st.button(label, key=f"evidence_open_{source_kind}_{source_id}",
-                 icon=":material/fact_check:", type="primary"):
+                 icon=":material/fact_check:"):
         st.session_state["evidence_dialog_context"] = {
             "dataset_id": dataset["dataset_id"], "source_kind": source_kind,
             "source_id": source_id, "evidence_ids": list(dict.fromkeys(evidence_ids)),

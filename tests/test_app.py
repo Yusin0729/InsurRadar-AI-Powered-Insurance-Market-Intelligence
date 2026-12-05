@@ -66,7 +66,8 @@ class AppTests(AppTestCase):
                 self.switch_to(title)
                 self.assertIn(title, [item.value for item in self.app.title])
                 self.assertIn(self.dataset["mock_notice"], self.messages("warning"))
-                self.assertIn("Mock Data／模擬資料", self.messages("warning"))
+                # 側邊欄與頁首的 Mock 標籤（st.badge／badge 指令皆為 markdown 元素）
+                self.assertIn("Mock Data／模擬資料", self.messages("markdown") + self.messages("caption"))
                 self.assertIn(self.dataset["as_of"][:10], self.messages("caption"))
 
     def test_company_filter_uses_company_id(self):

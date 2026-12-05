@@ -3,6 +3,7 @@
 import streamlit as st
 
 from services.data_service import get_news, get_products
+from ui.cards import format_datetime
 from ui.common import render_page_header
 from ui.dashboard import CATEGORY_LABELS, ordered_news
 from ui.evidence import evidence_button
@@ -75,7 +76,7 @@ def render_market_card(dataset, item, companies, products):
     with st.container(border=True, key=f"news_card_{item['news_id']}"):
         st.subheader(item["title"])
         st.caption(f"{CATEGORY_LABELS[item['category']]}｜{item['publisher'] or '發布者待補'}｜"
-                   f"{item['published_at'] or '發布日期待確認'}")
+                   f"{format_datetime(item['published_at'], '發布日期待確認')}")
         if not item["summary_points"]:
             st.info("新聞摘要待補。")
         for position, point in enumerate(item["summary_points"], 1):

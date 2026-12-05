@@ -36,6 +36,8 @@ class AppTestCase(unittest.TestCase):
         self.addCleanup(self.loader.stop)
         self.app = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
         self.assert_loaded()
+        # 預設首頁為總覽儀表板；既有測試以競品比較庫為起點。
+        self.switch_to("競品比較庫")
 
     def assert_loaded(self):
         self.assertEqual([item.message for item in self.app.exception], [])
@@ -195,7 +197,7 @@ class AppTests(AppTestCase):
         self.switch_to("總覽儀表板")
         values = {item.label: int(item.value) for item in self.app.metric}
         self.assertEqual(values, {"保險公司數": 5, "商品數": 6, "觀察數": 3, "未結案待追查數": 3})
-        self.assertIn("統計範圍：完整資料快照", self.messages("info"))
+        self.assertIn("統計範圍：完整資料快照", self.messages("caption"))
         self.assertEqual(int(self.app.dataframe[0].value["商品數"].sum()), 6)
         self.assertNotIn("filter_company_ids", [item.key for item in self.app.multiselect])
         self.assertEqual(self.app.session_state["filter_company_ids"], ["mock_company_001"])

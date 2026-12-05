@@ -20,9 +20,11 @@ def main():
     dataset, notices = load_app_dataset()
     render_shell(dataset, notices)
     page = st.navigation([
-        st.Page(lambda: render_dashboard(dataset), title="總覽儀表板", icon=":material/dashboard:", url_path="dashboard"),
+        # 預設頁固定使用網址根目錄（/），Streamlit 會忽略其 url_path。
+        st.Page(lambda: render_dashboard(dataset), title="總覽儀表板", icon=":material/dashboard:",
+                default=True),
         st.Page(lambda: render_comparison(dataset), title=COMPARISON_TITLE,
-                icon=":material/compare_arrows:", url_path="comparison", default=True),
+                icon=":material/compare_arrows:", url_path="comparison"),
         st.Page(lambda: render_market(dataset), title="市場情報追蹤", icon=":material/insights:", url_path="market"),
         st.Page(lambda: render_assistant(dataset), title="AI 分析與 RAG 助手",
                 icon=":material/psychology:", url_path="assistant"),

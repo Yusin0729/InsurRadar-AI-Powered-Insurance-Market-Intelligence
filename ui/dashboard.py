@@ -9,11 +9,13 @@ import streamlit as st
 from services.data_service import get_insights, get_investigations, get_news, get_products
 from services.llm_service import get_gemini_config, run_ai_analysis
 from ui.cards import render_insight_card, render_investigations
+from ui.common import render_page_header
 from ui.evidence import evidence_button
 from ui.rates import render_rate_summary
 
 
 CATEGORY_LABELS = {"regulatory": "監理", "product": "商品", "interest_rate": "利率", "market": "市場"}
+KPI_HELP = {"未結案待追查數": "未結案包含待處理與複核中事項。"}
 
 
 def dashboard_data(dataset):
@@ -57,14 +59,11 @@ def render_news_item(dataset, item):
 
 def render_dashboard(dataset):
     data = dashboard_data(dataset)
-    st.caption("INSURRADAR / OVERVIEW")
-    st.title("總覽儀表板")
-    st.write("保險市場競品情報總覽")
-    st.info("統計範圍：完整資料快照；不受競品比較庫篩選條件影響。未結案包含待處理與複核中事項。")
-    st.caption(f"資料基準：{dataset['as_of']}｜資料集：{dataset['dataset_id']}")
+    render_page_header(dataset, "總覽儀表板",
+                       "保險市場競品情報總覽 · 統計範圍：完整資料快照，不受競品比較庫篩選條件影響")
     with st.container(key="kpis"):
         for column, (label, value) in zip(st.columns(4), data["kpis"].items()):
-            column.metric(label, value)
+            column.metric(label, value, help=KPI_HELP.get(label))
     with st.container(key="dashboard_layout"):
         main, side = st.columns([2, 1], gap="large")
     with main:

@@ -3,6 +3,7 @@
 import streamlit as st
 
 from services.data_service import get_news, get_products
+from ui.common import render_page_header
 from ui.dashboard import CATEGORY_LABELS, ordered_news
 from ui.evidence import evidence_button
 from ui.rates import render_rate_section
@@ -99,15 +100,12 @@ def render_market_card(dataset, item, companies, products):
 
 
 def render_market(dataset):
-    st.caption("INSURRADAR / MARKET INTELLIGENCE")
-    st.title("市場情報追蹤")
+    render_page_header(dataset, "市場情報追蹤",
+                       "快照中既有的情報摘要（未執行新聞分析）· 使用獨立篩選，不受競品比較條件影響")
     if not dataset["news"]:
         st.info("本快照未收錄新聞，目前沒有市場情報。以下改列宣告利率月異動（由快照數值計算，不是新聞，也未經 AI 分析）。")
         render_rate_section(dataset, key="market_rate")
         return
-    st.info("本頁使用獨立情報篩選，不受競品比較條件影響。呈現快照中既有摘要，未執行新聞分析。")
-    if dataset["data_mode"] == "mock":
-        st.caption("Mock Data／模擬情報，非真實市場新聞。")
     products = get_products(dataset)
     render_market_filters(products)
     start, end = st.session_state["market_date_from"], st.session_state["market_date_to"]

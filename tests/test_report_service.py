@@ -204,6 +204,7 @@ class ReportAppTests(unittest.TestCase):
         self.llm_api.start()
         self.addCleanup(self.llm_api.stop)
         self.app = AppTest.from_file(str(APP), default_timeout=15).run()
+        self.switch("競品比較庫")  # 預設首頁為總覽；既有測試以競品比較庫為起點
 
     def switch(self, title):
         self.app._page_hash = next(k for k,p in self.app._registered_pages.items() if p["page_name"] == title)

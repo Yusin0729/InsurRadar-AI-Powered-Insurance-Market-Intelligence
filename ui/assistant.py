@@ -9,6 +9,7 @@ from services.data_service import get_insights, get_investigations
 from services.demo_cache import answer_with_demo_cache
 from services.rag_service import answer_rag_query
 from ui.cards import render_insight_card, render_investigations
+from ui.common import render_page_header
 from ui.evidence import evidence_button
 
 TAIPEI = timezone(timedelta(hours=8))  # 台灣無日光節約，固定 UTC+8
@@ -28,13 +29,13 @@ def cache_label(msg):
 
 
 def render_assistant(dataset):
-    st.caption("INSURRADAR / AI & RAG")
-    st.title("AI 分析與 RAG 助手")
+    render_page_header(dataset, "AI 分析與 RAG 助手", "以自然語言詢問目前快照，回答附可追溯引用 · 不套用其他頁篩選")
     source_note = "Mock 表示來源為模擬資料。" if dataset["data_mode"] == "mock" else "來源為目前真實資料快照，數值須以原始文件為準。"
-    st.info(f"問答會檢索目前快照並呼叫 Gemini；{source_note}引用與內容檢查只確認來源可追溯，不代表語意支持性或人工複核已通過。每次問題獨立檢索，不解析前文指代。")
-    if dataset["data_mode"] == "mock":
-        st.caption("Mock Data／模擬觀察、來源與複核紀錄，不代表真實市場結論。")
-    st.caption("展示完整快照，不套用競品比較或市場情報篩選。")
+    with st.expander("本頁說明"):
+        st.info(f"問答會檢索目前快照並呼叫 Gemini；{source_note}引用與內容檢查只確認來源可追溯，不代表語意支持性或人工複核已通過。每次問題獨立檢索，不解析前文指代。")
+        if dataset["data_mode"] == "mock":
+            st.caption("Mock Data／模擬觀察、來源與複核紀錄，不代表真實市場結論。")
+        st.caption("展示完整快照，不套用競品比較或市場情報篩選。")
     res = st.session_state.get("gemini_dashboard_analysis")
     insight_source_kind = "insight"
     has_gemini = bool(res and res.get("status") == "success" and res.get("insights"))

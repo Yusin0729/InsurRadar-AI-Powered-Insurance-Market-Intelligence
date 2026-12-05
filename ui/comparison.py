@@ -7,7 +7,7 @@ import streamlit as st
 from services.data_service import (
     format_benefits, get_declared_rates, get_rate_changes, is_acceptance_unconfirmed,
 )
-from ui.common import format_term, get_filtered_products
+from ui.common import format_term, get_filtered_products, render_page_header
 from ui.evidence import evidence_button
 from ui.rates import format_points, format_rate, product_labels, render_rate_section
 
@@ -189,9 +189,7 @@ def render_product_detail(product, rates, period_month, dataset):
 
 
 def render_comparison(dataset):
-    st.caption("INSURRADAR / PRODUCT COMPARISON")
-    st.title("競品比較庫")
-    st.write("美元利率變動型終身壽險 · 商品條件與指定月份宣告利率")
+    render_page_header(dataset, "競品比較庫", "美元利率變動型終身壽險 · 商品條件與指定月份宣告利率")
     products = get_filtered_products(dataset)
     product_index = {item["product_id"]: item for item in products}
     product_ids = list(product_index)
@@ -203,8 +201,10 @@ def render_comparison(dataset):
         columns[0].metric("符合條件商品", len(products))
         columns[1].metric("保險公司", len({item["company_id"] for item in products}))
         columns[2].metric("宣告利率月份", period_month or "無月份資料")
-    st.info("宣告利率非保證，可能調整，也不是保證報酬或 IRR。商品符合年期／年齡篩選，不代表該筆利率適用；"
-            "請逐筆核對月份、生效期間與適用條件。本頁不提供利率排名。")
+    st.caption("宣告利率非保證，可能調整，也不是保證報酬或 IRR；本頁不提供利率排名。")
+    with st.expander("利率注意事項"):
+        st.write("宣告利率非保證，可能調整，也不是保證報酬或 IRR。商品符合年期／年齡篩選，不代表該筆利率適用；"
+                 "請逐筆核對月份、生效期間與適用條件。本頁不提供利率排名。")
     if not products:
         st.info("沒有符合條件的商品，請調整或重設側邊欄篩選。")
         return

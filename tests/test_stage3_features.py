@@ -358,7 +358,7 @@ class Stage3PageTests(AppTestCase):
                 warnings.warn(notice, DatasetWarning), self.dataset)[1]):
             self.app.run()
         self.assert_loaded()
-        self.assertIn("資料待補／複核提示（457 項）", [item.label for item in self.app.expander])
+        self.assertIn("資料說明與待補提示（457 項）", [item.label for item in self.app.expander])
         table = next(item.value for item in self.app.table if "筆數" in item.value)
         self.assertEqual(list(table["筆數"]), [426, 31])
         self.assertEqual(list(table["分類"]), [NOTICE_LABELS["evidence_incomplete"],

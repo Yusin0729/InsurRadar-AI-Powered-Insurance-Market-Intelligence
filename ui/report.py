@@ -17,7 +17,7 @@ def render_report_export(dataset):
     if prepared and prepared["fingerprint"] != fingerprint:
         st.session_state.pop("report_prepared", None)
         prepared = None
-    with st.sidebar.expander("分析報告匯出"):
+    with st.sidebar.expander("匯出分析報告", icon=":material/download:"):
         st.caption("商品採目前比較條件與指定比較商品；市場情報採獨立篩選。AI／RAG 僅收錄可確認屬於目前快照及商品範圍的既有結果。")
         st.caption(f"商品月份：{state.get('filter_period_month') or '未指定'}｜情報分類：{state.get('market_category') or '不限'}｜情報日期：{state.get('market_date_from') or '不限'} ～ {state.get('market_date_to') or '不限'}")
         st.caption("不重新呼叫 Gemini。條件或生成結果變更後，請重新準備報告。")

@@ -88,20 +88,45 @@ def summarize_notices(notices):
     return counts, others
 
 
-def render_notices(notices):
-    """分類統計；無法解析的提示保留原文並各計一項。"""
+def render_notices(counts, others):
+    """分類統計；無法解析的提示保留原文並各計一項。呼叫端負責外層容器。"""
+    if counts:
+        st.table([{"分類": NOTICE_LABELS.get(code, code), "筆數": number}
+                  for code, number in counts.most_common()], hide_index=True)
+        st.caption("依資料驗證結果逐筆統計；待補欄位保留空白，不填猜測值。")
+    for notice in others:
+        st.write(notice)
+
+
+def render_data_status(dataset, notices):
+    """側邊欄資料狀態：Mock／真實標籤、資料基準，其餘說明收進單一 expander。"""
     counts, others = summarize_notices(notices)
-    with st.expander(f"資料待補／複核提示（{sum(counts.values()) + len(others)} 項）"):
-        if counts:
-            st.table([{"分類": NOTICE_LABELS.get(code, code), "筆數": number}
-                      for code, number in counts.most_common()], hide_index=True)
-            st.caption("依資料驗證結果逐筆統計；待補欄位保留空白，不填猜測值。")
-        for notice in others:
-            st.write(notice)
+    total = sum(counts.values()) + len(others)
+    with st.sidebar:
+        if dataset["data_mode"] == "mock":
+            st.badge("Mock Data／模擬資料", icon=":material/science:", color="orange")
+        else:
+            st.badge("真實資料快照", icon=":material/verified:", color="green")
+        as_of = datetime.fromisoformat(dataset["as_of"]).strftime("%Y-%m-%d %H:%M")
+        st.caption(f"資料基準：{as_of}")
+        with st.expander(f"資料說明與待補提示（{total} 項）" if total else "資料說明"):
+            if dataset["data_mode"] == "mock":
+                st.warning(f"Mock Data／模擬資料：{dataset['mock_notice']}")
+            else:
+                st.info("目前載入真實資料快照；資料完整性不代表已人工確認結論。")
+            st.caption(f"資料集：{dataset['dataset_id']}")
+            render_notices(counts, others)
+
+
+def render_page_header(dataset, title, subtitle):
+    """各頁統一頁首：標題 + 一行副標；Mock 模式在副標尾端加標籤，確保每頁可見。"""
+    st.title(title)
+    badge = "　:orange-badge[Mock Data／模擬資料]" if dataset["data_mode"] == "mock" else ""
+    st.caption(subtitle + badge)
 
 
 def render_shell(dataset, notices):
-    """所有主頁共用的品牌、Mock 標示與快照基準時間。"""
+    """所有主頁共用的品牌、資料狀態與快照切換時的狀態重設。"""
     st.html(Path(__file__).with_name("styles.css"))
     st.logo(SIDEBAR_BRAND, size="large", icon_image=":material/radar:")
     if st.session_state.get("active_dataset_id") != dataset["dataset_id"]:
@@ -115,24 +140,7 @@ def render_shell(dataset, notices):
             if key.startswith(("market_", "_market_", "assistant_", "_assistant_", "comparison_rate_")):
                 st.session_state.pop(key, None)
         st.session_state["active_dataset_id"] = dataset["dataset_id"]
-    with st.sidebar:
-        if dataset["data_mode"] == "mock":
-            st.warning("Mock Data／模擬資料")
-        else:
-            st.info("真實資料快照")
-        st.caption(f"資料集：{dataset['dataset_id']}")
-        st.caption(f"資料基準：{datetime.fromisoformat(dataset['as_of']).isoformat(sep=' ')}")
-    st.caption("**Mock Data／模擬資料展示** · 非真實市場資訊或投保建議"
-               if dataset["data_mode"] == "mock" else "真實資料快照 · 完整性不代表已人工確認結論")
-    description, issues = st.columns(2)
-    with description.expander("資料使用說明"):
-        if dataset["data_mode"] == "mock":
-            st.warning(dataset["mock_notice"])
-        else:
-            st.info("目前載入真實資料快照；資料完整性不代表已人工確認結論。")
-    if notices:
-        with issues:
-            render_notices(notices)
+    render_data_status(dataset, notices)
 
 
 def filter_options(dataset):
@@ -170,6 +178,10 @@ def sync_filter_state(dataset, *, widgets_rendered):
     st.session_state["_filter_store"] = values
     if not widgets_rendered or not st.session_state.get("_filter_widgets_active"):
         for key, value in values.items():
+            if widgets_rendered:
+                # 他頁（如預設首頁總覽）指派的是一般狀態；先刪除再於元件建立的同一輪指派，
+                # 否則元件日後被清除時，舊的一般狀態會重新浮現並蓋掉備份還原。
+                del st.session_state[key]
             st.session_state[key] = value
     if not widgets_rendered:
         st.session_state["_filter_widgets_active"] = False

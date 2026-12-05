@@ -200,7 +200,7 @@ class LLMStreamlitIntegrationTest(unittest.TestCase):
         """驗證既有四大頁面與資料服務未受破壞。"""
         app = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
         self.assertEqual([item.message for item in app.exception], [])
-        self.assertIn("競品比較庫", [item.value for item in app.title])
+        self.assertIn("總覽儀表板", [item.value for item in app.title])
 
     def test_dashboard_gemini_mode_and_rerun_caching(self):
         """測試 Dashboard 切換至 Gemini 模式、產生分析後 rerun 不重複呼叫 API。"""

@@ -168,7 +168,7 @@ class SnapshotCacheTests(unittest.TestCase):
         app.run()
         other = self.open()
         self.assertEqual(self.validate.call_count, 1)
-        self.assertTrue(any("資料待補" in item.label for item in other.expander))  # 提示保留
+        self.assertTrue(any("待補提示" in item.label for item in other.expander))  # 提示保留
 
     def test_changed_file_is_reloaded(self):
         app = self.open()

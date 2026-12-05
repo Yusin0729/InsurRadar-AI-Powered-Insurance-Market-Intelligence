@@ -47,12 +47,12 @@ def ordered_news(news):
 
 def render_news_item(dataset, item):
     with st.container(border=True, key=f"news_card_{item['news_id']}"):
-        st.write(f"**{item['title']}**")
-        st.caption(f"{CATEGORY_LABELS[item['category']]}｜{item['publisher'] or '發布者待補'}｜"
-                   f"{format_datetime(item['published_at'], '發佈日期待確認')}")
-        for point in item["summary_points"]:
-            st.write(point["text"])
-            st.caption("摘要引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
+        st.markdown(f":blue-badge[{CATEGORY_LABELS[item['category']]}] **{item['title']}**")
+        st.caption(f"{item['publisher'] or '發布者待補'}｜{format_datetime(item['published_at'], '發佈日期待確認')}")
+        st.markdown("\n".join(f"- {point['text']}" for point in item["summary_points"]))
+        with st.expander("摘要引用"):
+            for position, point in enumerate(item["summary_points"], 1):
+                st.caption(f"摘要 {position}：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
         evidence_button(dataset, item["evidence_ids"], source_kind="news", source_id=item["news_id"],
                         label="檢視情報來源")
 

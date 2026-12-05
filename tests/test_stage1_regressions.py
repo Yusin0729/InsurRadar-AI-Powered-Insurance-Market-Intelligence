@@ -76,12 +76,13 @@ class GeminiViewTest(unittest.TestCase):
         self.assertEqual([item.message for item in app.exception], [])
         self.assertIn("原因：原因甲", [item.value for item in app.caption])
 
-    def test_assistant_gemini_insight_dialog_finds_insight(self):
+    def test_dashboard_gemini_insight_dialog_finds_insight(self):
+        # Gemini 觀察卡片自第 4 階段起只在總覽儀表板顯示。
         item = insight(title="即時觀察", generation_mode="llm", is_mock=True,
                        conclusion_review_status="unreviewed",
                        conclusion_reviewed_by=None, conclusion_reviewed_at=None)
-        app = self.open_page("AI 分析與 RAG 助手", {"status": "success", "insights": [item]})
-        app.radio(key="assistant_insight_source_mode").set_value("gemini").run()
+        app = self.open_page("總覽儀表板", {"status": "success", "insights": [item]})
+        app.radio(key="dashboard_insight_mode").set_value("gemini").run()
         app.button(key="evidence_open_gemini_insight_llm_insight_001").click().run()
         self.assertEqual([entry.message for entry in app.exception], [])
         self.assertNotIn("對應的觀察已不存在", " ".join(entry.value for entry in app.error))

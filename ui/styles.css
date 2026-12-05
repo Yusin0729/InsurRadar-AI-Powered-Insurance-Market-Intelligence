@@ -30,9 +30,8 @@
     padding: 1rem 1.25rem;
     min-height: 108px;
 }
-.st-key-dashboard_layout, .st-key-assistant_layout { container-type: inline-size; }
-.st-key-dashboard_layout [data-testid="stVerticalBlockBorderWrapper"],
-.st-key-assistant_layout [data-testid="stVerticalBlockBorderWrapper"] {
+.st-key-dashboard_layout { container-type: inline-size; }
+.st-key-dashboard_layout [data-testid="stVerticalBlockBorderWrapper"] {
     background: #fff;
 }
 .st-key-product_detail, .st-key-market_filters,
@@ -46,9 +45,8 @@
 .st-key-side_by_side [data-testid="stTable"] tbody th { white-space: nowrap; min-width: 8.5rem; }
 .st-key-evidence_excerpt p { line-height: 1.8; }
 /* 僅在自訂布局內針對欄容器調整；不依賴生成 class 或 DOM 次序。
-   Streamlit 升級時須回歸這兩個 data-testid；失效仍保留原生換行。 */
+   Streamlit 升級時須回歸這個 data-testid；失效仍保留原生換行。 */
 @container (max-width: 900px) {
-    .st-key-assistant_layout [data-testid="stColumn"],
     .st-key-dashboard_layout [data-testid="stColumn"] {
         width: 100% !important;
         flex: 1 1 100% !important;

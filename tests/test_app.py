@@ -423,8 +423,9 @@ class Stage1DTests(AppTestCase):
             self.assertEqual(self.app.session_state["evidence_dialog_context"]["evidence_ids"], insight["evidence_ids"])
             self.app.button(key="evidence_close").click().run()
 
-    def test_assistant_investigation_and_insight_buttons(self):
-        self.switch_to("AI 分析與 RAG 助手")
+    def test_overview_investigation_and_insight_buttons(self):
+        # 觀察與待追查卡片自第 4 階段起只在總覽儀表板顯示（助手頁改為單欄問答）。
+        self.switch_to("總覽儀表板")
         for kind, records, field in (("insight", get_insights(self.dataset), "insight_id"),
                                      ("investigation", get_investigations(self.dataset), "investigation_id")):
             for item in records:
@@ -475,8 +476,6 @@ class Stage1DTests(AppTestCase):
         self.dataset["investigations"] = []
         self.switch_to("AI 分析與 RAG 助手")
         self.assert_loaded()
-        self.assertIn("目前沒有觀察資料", self.messages("info"))
-        self.assertIn("目前沒有待追查事項", self.messages("info"))
         self.assertEqual(len(self.app.chat_message), 0)
         self.assertFalse(self.app.chat_input[0].disabled)
         self.dataset["evidence"] = []

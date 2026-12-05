@@ -48,54 +48,61 @@ def render_market_filters(products):
     # widget 切頁後會被清除；無底線狀態保留選取，建立元件前還原。
     for key in MARKET_DEFAULTS:
         st.session_state["_" + key] = st.session_state[key]
+    advanced_keys = ("market_company_ids", "market_product_ids", "market_date_from", "market_date_to")
+    advanced_active = sum(bool(st.session_state[key]) for key in advanced_keys)
     with st.container(border=True, key="market_filters"):
-        st.text_input("情報關鍵字", key="_market_keyword", on_change=save_market_filter,
-                      args=("market_keyword",), help="搜尋標題、發布者與既有摘要。")
-        category, company, product = st.columns(3)
+        keyword, category = st.columns([2, 1], vertical_alignment="bottom")
+        keyword.text_input("情報關鍵字", key="_market_keyword", on_change=save_market_filter,
+                           args=("market_keyword",), help="搜尋標題、發布者與既有摘要。")
         category.selectbox("新聞分類", [None, *CATEGORY_LABELS], key="_market_category",
                            placeholder="全部分類",
                            format_func=lambda value: CATEGORY_LABELS.get(value, "全部分類"),
                            on_change=save_market_filter, args=("market_category",))
-        company.multiselect("情報相關公司", list(companies), key="_market_company_ids",
-                            format_func=companies.get, on_change=save_market_filter,
-                            args=("market_company_ids",), placeholder="不限公司")
-        product.multiselect("情報相關商品", list(names), key="_market_product_ids",
-                            format_func=names.get, on_change=save_market_filter,
-                            args=("market_product_ids",), placeholder="不限商品")
-        start, end = st.columns(2)
-        start.date_input("發布日期起日", value=None, key="_market_date_from",
-                         on_change=save_market_filter, args=("market_date_from",))
-        end.date_input("發布日期迄日", value=None, key="_market_date_to",
-                       on_change=save_market_filter, args=("market_date_to",))
-        st.caption("日期可留空；依快照時區篩選，包含起迄日。指定任一日期後，日期未知的情報不視為符合。"
-                   "各條件取交集，同一公司或商品清單內取聯集。")
-        st.button("重設情報篩選", key="market_reset", on_click=reset_market_filters)
+        # 已套用的進階條件須讓使用者看得到，因此有值時預設展開。
+        with st.expander(f"更多篩選（已套用 {advanced_active} 項）" if advanced_active else "更多篩選",
+                         expanded=bool(advanced_active)):
+            company, product = st.columns(2)
+            company.multiselect("情報相關公司", list(companies), key="_market_company_ids",
+                                format_func=companies.get, on_change=save_market_filter,
+                                args=("market_company_ids",), placeholder="不限公司")
+            product.multiselect("情報相關商品", list(names), key="_market_product_ids",
+                                format_func=names.get, on_change=save_market_filter,
+                                args=("market_product_ids",), placeholder="不限商品")
+            start, end = st.columns(2)
+            start.date_input("發布日期起日", value=None, key="_market_date_from",
+                             on_change=save_market_filter, args=("market_date_from",))
+            end.date_input("發布日期迄日", value=None, key="_market_date_to",
+                           on_change=save_market_filter, args=("market_date_to",))
+            st.caption("日期可留空；依快照時區篩選，包含起迄日。指定任一日期後，日期未知的情報不視為符合。"
+                       "各條件取交集，同一公司或商品清單內取聯集。")
+            st.button("重設情報篩選", key="market_reset", on_click=reset_market_filters)
 
 
 def render_market_card(dataset, item, companies, products):
     with st.container(border=True, key=f"news_card_{item['news_id']}"):
-        st.subheader(item["title"])
-        st.caption(f"{CATEGORY_LABELS[item['category']]}｜{item['publisher'] or '發布者待補'}｜"
-                   f"{format_datetime(item['published_at'], '發布日期待確認')}")
+        st.markdown(f":blue-badge[{CATEGORY_LABELS[item['category']]}] **{item['title']}**")
+        st.caption(f"{item['publisher'] or '發布者待補'}｜{format_datetime(item['published_at'], '發布日期待確認')}")
         if not item["summary_points"]:
             st.info("新聞摘要待補。")
-        for position, point in enumerate(item["summary_points"], 1):
-            st.write(f"{position}. {point['text']}")
-            with st.expander(f"摘要 {position} 引用與證據"):
-                st.caption("摘要引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
+        st.markdown("\n".join(f"{position}. {point['text']}"
+                              for position, point in enumerate(item["summary_points"], 1)))
+        with st.expander("引用與關聯"):
+            for position, point in enumerate(item["summary_points"], 1):
+                st.caption(f"摘要 {position} 引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
                 evidence_button(dataset, point["evidence_ids"], source_kind="news_summary",
                                 source_id=f"{item['news_id']}_{position}", label=f"檢視摘要 {position} 證據")
-        with st.expander("商品關聯與引用明細"):
             st.caption(f"情報 ID：{item['news_id']}")
             st.caption("相關公司：" + ("、".join(companies.get(cid, cid) for cid in item["company_ids"])
                                        or "未提供公司關聯"))
             st.write("相關商品：" + ("、".join(products.get(pid, pid) for pid in item["product_ids"])
                                      or "未提供商品關聯"))
             st.caption("情報引用：" + ("、".join(item["evidence_ids"]) or "未提供引用"))
-        evidence_button(dataset, item["evidence_ids"], source_kind="news",
-                        source_id=item["news_id"], label="檢視情報來源")
+        source, link = st.columns([1, 1])
+        with source:
+            evidence_button(dataset, item["evidence_ids"], source_kind="news",
+                            source_id=item["news_id"], label="檢視情報來源")
         if item["source_url"]:
-            st.link_button("開啟新聞來源網址", item["source_url"])
+            link.link_button("開啟新聞來源網址", item["source_url"])
         else:
             st.caption("新聞來源網址待補；可透過證據檢視已有來源資訊。")
 

@@ -106,7 +106,7 @@ def render_data_status(dataset, notices):
     total = sum(counts.values()) + len(others)
     with st.sidebar:
         if dataset["data_mode"] == "mock":
-            st.badge("Mock Data／模擬資料", icon=":material/science:", color="orange")
+            st.badge("Mock Data／模擬資料", icon=":material/science:", color="gray")
         else:
             st.badge("真實資料", icon=":material/verified:", color="green")
         as_of = datetime.fromisoformat(dataset["as_of"]).strftime("%Y-%m-%d %H:%M")
@@ -132,7 +132,7 @@ def render_data_status(dataset, notices):
 def render_page_header(dataset, title, subtitle):
     """各頁統一頁首：標題 + 一行副標；Mock 模式在副標尾端加標籤，確保每頁可見。"""
     st.title(title)
-    badge = "　:orange-badge[Mock Data／模擬資料]" if dataset["data_mode"] == "mock" else ""
+    badge = "　:gray-badge[Mock Data／模擬資料]" if dataset["data_mode"] == "mock" else ""
     st.caption(subtitle + badge)
 
 

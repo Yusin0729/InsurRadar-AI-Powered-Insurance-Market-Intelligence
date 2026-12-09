@@ -1,23 +1,52 @@
+[client]
+# 隱藏 Streamlit 右上角的 Deploy 與開發選單，Demo 畫面較乾淨。
+toolbarMode = "minimal"
+
 [theme]
 base = "light"
+# 品牌主色只用於主要動作、選取狀態與最重要的數據；其餘以墨綠灰階呈現。
 primaryColor = "#008A66"
-backgroundColor = "#F5F8F6"
-secondaryBackgroundColor = "#EAF2ED"
+# 頁面底色比卡片略深，卡片以明暗與柔和陰影浮起（styles.css）。
+backgroundColor = "#EFF4F1"
+secondaryBackgroundColor = "#E6EEE9"
 textColor = "#172B24"
 font = "sans serif"
-# 內文 17px；Streamlit 的說明文字、標籤與按鈕為 0.875rem，因此最小約 15px（≥14px）。
-baseFontSize = 17
-headingFontSizes = ["1.85rem", "1.4rem", "1.15rem"]
+# 內文 16px；Streamlit 的說明文字、標籤與按鈕為 0.875rem，因此最小為 14px。
+baseFontSize = 16
+# 拉開層級：頁面標題明顯大於卡片標題，卡片標題再大於內文。
+headingFontSizes = ["2rem", "1.3rem", "1.1rem"]
 headingFontWeights = [700, 650, 600]
 metricValueFontSize = "2rem"
 baseRadius = "0.75rem"
-buttonRadius = "0.5rem"
-borderColor = "#D7E3DC"
-dataframeHeaderBackgroundColor = "#EAF2ED"
+# 形狀只有兩種：卡片大圓角（styles.css）與膠囊形按鈕／標籤。
+buttonRadius = "full"
+borderColor = "#D3DFD8"
+dataframeHeaderBackgroundColor = "#E6EEE9"
 dataframeHeaderTextColor = "#174C3C"
 showWidgetBorder = true
 paddingTop = "1.5rem"
 chartCategoricalColors = ["#008A66", "#063E32", "#42CB83", "#7B9D8D"]
+
+# 狀態色：一種顏色只代表一種意思（文字色皆確認在淺底上對比 ≥ 4.5:1）。
+# 紅＝高優先／問題；琥珀（orange）＝需要注意；綠＝已確認；藍灰＝資訊／分類；灰＝中性與 Mock 標示。
+redColor = "#C2412D"
+redBackgroundColor = "#FBE9E5"
+redTextColor = "#A3321F"
+orangeColor = "#B7791F"
+orangeBackgroundColor = "#FAF0DC"
+orangeTextColor = "#7F5410"
+greenColor = "#008A66"
+greenBackgroundColor = "#E1F3EA"
+greenTextColor = "#00684D"
+blueColor = "#3F6E8C"
+blueBackgroundColor = "#E5EEF4"
+blueTextColor = "#2D5670"
+violetColor = "#6E5AA8"
+violetBackgroundColor = "#EEEAF7"
+violetTextColor = "#56448A"
+grayColor = "#6B7C75"
+grayBackgroundColor = "#E9EEEB"
+grayTextColor = "#4A5B54"
 
 [theme.sidebar]
 backgroundColor = "#063E32"

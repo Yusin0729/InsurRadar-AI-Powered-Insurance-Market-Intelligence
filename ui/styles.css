@@ -1,4 +1,9 @@
 /* U 階段：優先使用原生主題；st-key-* 為自行指定的容器樣式範圍。 */
+/* 設計原則（第 A 階段）：
+   1. 層次靠明暗與浮起，不靠框線：頁底（config 背景）→ 白卡片 → 卡片內淺底分區。
+   2. 線條一律用主文字色 #172B24 加透明度，任何底色上都協調。
+   3. 形狀只有兩種：卡片大圓角、按鈕與標籤膠囊形。
+   4. 次要文字用 #5B7268（白底對比約 5:1），不再用過淡的灰綠。 */
 /* 品牌使用原生 logo 槽位，保留右側收合控制；不使用絕對定位或負邊距。 */
 [data-testid="stSidebarHeader"] {
     height: auto;
@@ -22,24 +27,30 @@
 [data-testid="stSidebarCollapseButton"] { flex-shrink: 0; }
 [data-testid="stSidebarNav"] { padding-top: 0; }
 /* 側邊欄導覽：圓角項目，選取項以淺色底塊標示。 */
-[data-testid="stSidebarNav"] a { border-radius: 10px; }
+[data-testid="stSidebarNav"] a { border-radius: 999px; }
 [data-testid="stSidebarNav"] a[aria-current="page"] {
     background: #e4f3ea;
     color: #063e32;
 }
 [data-testid="stSidebarNav"] a[aria-current="page"] * { color: #063e32; }
-/* 圖卡共用外觀：白底、細邊框、大圓角、極淡陰影（KPI、區塊、篩選列）。 */
+/* 圖卡共用外觀：白底、半透明細線、大圓角、雙層柔和陰影（KPI、區塊、篩選列）。 */
 [class*="st-key-kpi_card_"], [class*="st-key-section_"], .st-key-market_filters {
     background: #fff;
-    border: 1px solid #e3ebe6;
-    border-radius: 16px;
-    box-shadow: 0 1px 2px rgba(6, 62, 50, 0.05);
+    border: 1px solid rgba(23, 43, 36, 0.07);
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(23, 43, 36, 0.05), 0 12px 28px -20px rgba(23, 43, 36, 0.28);
 }
 [class*="st-key-section_"] { padding: 1rem 1.25rem 1.1rem; margin-bottom: 0.75rem; gap: 0.75rem; }
 /* 區塊標題列：標題與灰色副標緊貼。 */
-[class*="st-key-section_"] h3 { padding: 0.25rem 0 0.2rem; font-size: 1.15rem; }
+[class*="st-key-section_"] h3 { padding: 0.25rem 0 0.2rem; font-size: 1.2rem; }
 /* 標籤：獨立成塊並留上下間距，不與相鄰文字重疊。 */
-.stMarkdownBadge { display: inline-block; line-height: 1.5; margin: 0.15rem 0.3rem 0.15rem 0; }
+.stMarkdownBadge {
+    display: inline-block;
+    line-height: 1.5;
+    margin: 0.15rem 0.3rem 0.15rem 0;
+    padding: 0 0.55rem;
+    border-radius: 999px;
+}
 /* Streamlit 以負下邊距（-1rem）抵銷段落間距；這些區塊已把段落間距歸零，
    須一併取消負邊距，否則下一行會往上疊到標籤與標題。 */
 [class*="st-key-section_"] [data-testid="stMarkdownContainer"],
@@ -53,7 +64,7 @@
 [class*="st-key-section_"] [data-testid="stHeading"] { margin-bottom: 0.1rem; }
 /* 清單列左欄：標題、標籤、說明之間留固定間距。 */
 [class*="_row_"] [data-testid="stColumn"]:first-child > [data-testid="stVerticalBlock"] { gap: 0.35rem; }
-/* 最小字級 14px：自訂樣式一律不低於 0.875rem（基準 17px 時約 15px）。 */
+/* 最小字級 14px：自訂樣式一律不低於 0.875rem（基準 16px 時為 14px）。 */
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { font-size: max(0.875rem, 14px); }
 [class*="st-key-section_"] [data-testid="stHeadingWithActionElements"] a { display: none; }
 /* KPI 圖卡：第一行「圖示方塊 + 標籤」，第二行大數字，第三行說明。 */
@@ -88,13 +99,13 @@
     font-size: 2rem;
     line-height: 1.2;
 }
-[class*="st-key-kpi_card_"] [data-testid="stCaptionContainer"] { color: #7b9d8d; }
+[class*="st-key-kpi_card_"] [data-testid="stCaptionContainer"] { color: #5b7268; }
 /* KPI 小圖：進度條改細、與主題同色。 */
 [class*="st-key-kpi_card_"] [data-testid="stProgress"] > div > div { height: 6px; border-radius: 3px; }
 /* 精簡清單列（觀察、待追查、新聞）：一列一項，以分隔線取代卡片框。 */
 [class*="st-key-insight_row_"], [class*="st-key-gemini_row_"],
 [class*="st-key-investigation_row_"], [class*="st-key-news_row_"] {
-    border-bottom: 1px solid #eef3f0;
+    border-bottom: 1px solid rgba(23, 43, 36, 0.08);
     padding: 0.6rem 0 0.75rem;
     gap: 0.4rem;
 }
@@ -150,10 +161,10 @@
 /* 側邊欄：資料狀態與匯出移到底部，與上方導覽分開。 */
 [data-testid="stSidebarContent"] { display: flex; flex-direction: column; }
 [data-testid="stSidebarUserContent"] { margin-top: auto; }
-/* 區塊內的項目卡（利率異動、商品詳情）：淺底、無陰影，與外層白卡區分層次。 */
+/* 區塊內的項目卡（利率異動、商品詳情）：以淺底分區、不加框線與陰影，與外層白卡區分層次。 */
 [class*="st-key-news_card_"], [class*="st-key-rate_change_card_"], .st-key-product_detail {
-    background: #f7faf8;
-    border: 1px solid #e3ebe6;
+    background: #f4f8f5;
+    border: none;
     border-radius: 12px;
     box-shadow: none;
 }

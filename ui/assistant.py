@@ -101,7 +101,7 @@ def render_scope(dataset):
     """問答檢索的資料範圍；數字直接取自目前快照。"""
     tech = show_tech_details()
     with section_card("資料範圍", "scope", "問答只檢索目前載入的快照" if tech else "問答只使用目前載入的資料"):
-        mode = (":orange-badge[Mock Data／模擬資料]" if dataset["data_mode"] == "mock"
+        mode = (":gray-badge[Mock Data／模擬資料]" if dataset["data_mode"] == "mock"
                 else ":green-badge[真實資料]")
         st.markdown(mode)
         as_of = dataset["as_of"][:16].replace("T", " ")

@@ -13,6 +13,7 @@ from services.data_service import (
 from services.c_integration import get_dataset_path
 from ui.evidence import close_evidence_dialog
 from ui.snapshot import load_snapshot
+from ui.view_mode import TECH_DETAILS_KEY, init_view_mode, show_tech_details
 
 
 FILTER_DEFAULTS = {
@@ -99,23 +100,33 @@ def render_notices(counts, others):
 
 
 def render_data_status(dataset, notices):
-    """側邊欄資料狀態：Mock／真實標籤、資料基準，其餘說明收進單一 expander。"""
+    """側邊欄資料狀態：Mock／真實標籤與資料基準；待補統計等內部資訊只在技術細節模式顯示。"""
+    init_view_mode()
     counts, others = summarize_notices(notices)
     total = sum(counts.values()) + len(others)
     with st.sidebar:
         if dataset["data_mode"] == "mock":
             st.badge("Mock Data／模擬資料", icon=":material/science:", color="orange")
         else:
-            st.badge("真實資料快照", icon=":material/verified:", color="green")
+            st.badge("真實資料", icon=":material/verified:", color="green")
         as_of = datetime.fromisoformat(dataset["as_of"]).strftime("%Y-%m-%d %H:%M")
         st.caption(f"資料基準：{as_of}")
-        with st.expander(f"資料說明與待補提示（{total} 項）" if total else "資料說明"):
-            if dataset["data_mode"] == "mock":
-                st.warning(dataset["mock_notice"])
-            else:
-                st.info("目前載入真實資料快照；資料完整性不代表已人工確認結論。")
-            st.caption(f"資料集：{dataset['dataset_id']}")
-            render_notices(counts, others)
+        if show_tech_details():
+            with st.expander(f"資料說明與待補提示（{total} 項）" if total else "資料說明"):
+                if dataset["data_mode"] == "mock":
+                    st.warning(dataset["mock_notice"])
+                else:
+                    st.info("目前載入真實資料快照；資料完整性不代表已人工確認結論。")
+                st.caption(f"資料集：{dataset['dataset_id']}")
+                render_notices(counts, others)
+        else:
+            with st.expander("關於這份資料"):
+                if dataset["data_mode"] == "mock":
+                    st.warning(dataset["mock_notice"])
+                else:
+                    st.info("資料來自各公司公開文件；結論仍須人工確認。")
+        st.toggle("顯示技術細節", key=TECH_DETAILS_KEY,
+                  help="顯示資料 ID、引用檢查流程與待補統計，供查核與除錯使用。")
 
 
 def render_page_header(dataset, title, subtitle):
@@ -191,7 +202,7 @@ def render_sidebar_filters(dataset):
     """只在競品比較庫由入口呼叫；狀態已由 sync_filter_state 準備。"""
     companies, terms, months = filter_options(dataset)
     with st.sidebar.expander("比較條件", expanded=True):
-        st.caption("條件套用於競品比較庫與報告匯出；切換頁面後仍保留。總覽、市場情報與助手不受影響。")
+        st.caption("篩選只影響競品比較庫與報告匯出，切換頁面後仍保留。")
         st.multiselect("保險公司", list(companies), format_func=companies.get,
                        key="filter_company_ids", placeholder="不限公司（可複選）",
                        help="未選公司表示不限公司。")
@@ -201,12 +212,12 @@ def render_sidebar_filters(dataset):
         st.number_input("投保年齡（歲）", min_value=0, step=1,
                         key="filter_issue_age", disabled=not st.session_state["filter_issue_age_enabled"])
         st.text_input("商品名稱關鍵字", key="filter_keyword",
-                      help="沿用資料服務搜尋；亦可命中商品 ID、公司、保障特色及通路。")
+                      help="可搜尋商品名稱、保險公司、保障特色與銷售通路。")
         st.selectbox("宣告利率月份", months or [None], key="filter_period_month",
                      format_func=lambda value: value or "無月份資料", placeholder="無月份資料",
                      disabled=not months)
         st.button("重設篩選", on_click=reset_filters, width="stretch")
-        st.caption("年齡與年期須命中同一條投保規則；僅供初步篩選，仍須核對其他承保條件。")
+        st.caption("僅供初步篩選，實際承保條件請以商品文件為準。")
     st.session_state["_filter_widgets_active"] = True
 
 

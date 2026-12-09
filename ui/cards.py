@@ -6,6 +6,7 @@ import streamlit as st
 
 from services.validation import validate_insight_evidence
 from ui.evidence import evidence_button, render_insight_review
+from ui.view_mode import show_tech_details
 
 
 PRIORITY_LABELS = {"high": "高", "medium": "中", "low": "低"}
@@ -22,6 +23,35 @@ MISSING_FIELD_LABELS = {
     "csv_y10_projected": "第 10 年末解約金合計（非保證試算）",
     "death_benefit_y10": "第 10 年末身故保險金（非保證試算）",
 }
+
+
+def render_kpi_cards(items):
+    """總覽與比較頁共用 KPI 圖卡。
+
+    items 為 (標籤, 數值, Material 圖示名, 說明[, 小圖函式]) 清單；小圖函式無參數，
+    只可繪製由快照計算出的真實數值，不得放入推估或補造的趨勢。
+    """
+    with st.container(key="kpis"):
+        for index, (column, item) in enumerate(zip(st.columns(len(items)), items)):
+            label, value, icon, note = item[:4]
+            draw_extra = item[4] if len(item) > 4 else None
+            with column.container(border=True, key=f"kpi_card_{index}"):
+                # 圖示與標籤同一行；metric 標籤收合但保留供螢幕閱讀器與測試讀取。
+                st.markdown(f":material/{icon}: {label}")
+                st.metric(label, value, label_visibility="collapsed")
+                if draw_extra:
+                    draw_extra()
+                st.caption(note)
+
+
+def section_card(title, key, subtitle=None):
+    """各頁區塊共用的白色圖卡：標題 + 灰色副標；回傳容器供 with 使用。"""
+    card = st.container(border=True, key=f"section_{key}")
+    with card:
+        st.subheader(title)
+        if subtitle:
+            st.caption(subtitle)
+    return card
 
 
 def format_datetime(value, missing="日期待確認"):
@@ -61,14 +91,62 @@ def insight_badges(status):
     return badges
 
 
-def render_insight_card(dataset, insight, *, source_kind="insight", card_key="insight_card"):
-    """source_kind=gemini_insight 時，證據視窗會到即時分析結果查找觀察。"""
+def render_share_list(rows):
+    """「名稱＋數量＋進度條」清單；rows 為 (名稱, 數量)，條長以最大值為滿格，只示相對多寡。"""
+    if not rows:
+        st.caption("沒有可統計的資料。")
+        return
+    peak = max(count for _, count in rows) or 1
+    for label, count in rows:
+        st.markdown(f"{label}　**{count}**")
+        st.progress(count / peak)
+
+
+def list_row(key, title, badges, draw_action):
+    """精簡清單列：左側標題與狀態標籤，右側操作按鈕；呼叫端於 with 內接著放詳細內容。"""
+    row = st.container(key=key)
+    with row:
+        text, action = st.columns([4, 1], vertical_alignment="center")
+        # 標題與標籤分成兩個元素，避免放大字級後標籤底色壓到上下行。
+        text.markdown(f"**{title}**")
+        text.markdown(badge_line(badges))
+        with action:
+            draw_action()
+    return row
+
+
+def primary_insight_badge(status):
+    """一般模式只顯示一個最重要的狀態；判斷完全取自 validate_insight_evidence，不自行推論。"""
+    if status["missing_evidence_ids"] or not status["references_valid"]:
+        return "引用缺漏", "red"
+    if status["incomplete_evidence"] or not status["evidence_complete"]:
+        return "證據不完整", "orange"
+    if status["can_display_as_verified"] and not status["is_mock"]:
+        return "已驗證", "green"
+    if status["conclusion_review_status"] == "rejected":
+        return "結論已退回", "red"
+    if status["conclusion_review_status"] == "confirmed":
+        return ("已確認（模擬）", "gray") if status["is_mock"] else ("已確認", "green")
+    return "待複核", "orange"
+
+
+def render_insight_row(dataset, insight, *, source_kind="insight", row_key="insight_row"):
+    """觀察以一列呈現；全文收在展開欄。技術細節模式另列 ID 與完整檢查結果。"""
     live = source_kind == "gemini_insight"
-    with st.container(border=True, key=f"{card_key}_{insight['insight_id']}"):
-        st.markdown(badge_line(insight_badges(validate_insight_evidence(insight, dataset))))
-        st.markdown(f"**{insight['title']}**")
-        st.write(insight["statement"])
-        with st.expander("追溯與複核資訊"):
+    status = validate_insight_evidence(insight, dataset)
+    tech = show_tech_details()
+    badges = insight_badges(status) if tech else [primary_insight_badge(status)]
+    with list_row(f"{row_key}_{insight['insight_id']}", insight["title"], badges,
+                  lambda: evidence_button(dataset, insight["evidence_ids"], source_kind=source_kind,
+                                          source_id=insight["insight_id"], label="證據")):
+        with st.expander("全文與追溯" if tech else "查看全文"):
+            st.write(insight["statement"])
+            if not tech:
+                if status["is_mock"]:
+                    st.caption("模擬觀察，不代表真實市場結論。")
+                elif not status["can_display_as_verified"]:
+                    st.caption("尚未完成人工複核，僅供參考。")
+                return
             st.caption(f"觀察 ID：{insight['insight_id']}" + ("（AI 即時分析產出）" if live else ""))
             st.caption("關聯商品 ID：" + ("、".join(insight["product_ids"]) or "全域觀察"))
             st.caption("引用證據 ID：" + ("、".join(insight["evidence_ids"]) or "未提供引用"))
@@ -76,32 +154,29 @@ def render_insight_card(dataset, insight, *, source_kind="insight", card_key="in
                 st.caption(f"生成模式：{insight['generation_mode']}｜資料性質："
                            f"{'模擬資料分析' if insight['is_mock'] else '真實資料分析'}")
             render_insight_review(insight, dataset)
-        evidence_button(dataset, insight["evidence_ids"], source_kind=source_kind,
-                        source_id=insight["insight_id"], label="檢視觀察證據")
 
 
-def render_investigations(dataset, investigations, *, detailed=False):
-    """未結案在前、優先級由高至低；detailed 另列待查 ID、商品與證據 ID。"""
+def render_investigations(dataset, investigations):
+    """未結案在前、優先級由高至低；每項一列，原因與建議處理收在展開欄。"""
     if not investigations:
         st.info("目前沒有待追查事項。")
     for item in sorted(investigations, key=lambda value: (
         value["status"] == "resolved", PRIORITY_ORDER[value["priority"]]
     )):
-        with st.container(border=True, key=f"investigation_card_{item['investigation_id']}"):
-            st.markdown(badge_line([
-                (f"{PRIORITY_LABELS[item['priority']]}優先", PRIORITY_COLORS[item["priority"]]),
-                (STATUS_LABELS[item["status"]], STATUS_COLORS[item["status"]]),
-            ]))
-            st.markdown(f"**{item['title']}**")
-            st.write(item["reason"])
-            with st.expander("待補欄位與建議處理"):
-                if detailed:
-                    st.caption(f"待查 ID：{item['investigation_id']}")
-                    st.caption("關聯商品 ID：" + ("、".join(item["product_ids"]) or "未提供商品關聯"))
-                st.caption("待補欄位：" + ("、".join(MISSING_FIELD_LABELS.get(name, name)
-                                                  for name in item["missing_fields"]) or "未列出"))
+        if show_tech_details():
+            badges = [(f"{PRIORITY_LABELS[item['priority']]}優先", PRIORITY_COLORS[item["priority"]]),
+                      (STATUS_LABELS[item["status"]], STATUS_COLORS[item["status"]])]
+        else:
+            # 一般模式合併為一個標籤，以優先級配色。
+            badges = [(f"{PRIORITY_LABELS[item['priority']]}優先・{STATUS_LABELS[item['status']]}",
+                       PRIORITY_COLORS[item["priority"]])]
+        with list_row(f"investigation_row_{item['investigation_id']}", item["title"], badges,
+                      lambda item=item: evidence_button(
+                          dataset, item["evidence_ids"], source_kind="investigation",
+                          source_id=item["investigation_id"], label="證據")):
+            with st.expander("原因與建議處理"):
+                st.write(item["reason"])
                 st.write("建議處理：" + item["suggested_action"])
-                if detailed:
-                    st.caption("引用證據 ID：" + ("、".join(item["evidence_ids"]) or "未提供引用"))
-            evidence_button(dataset, item["evidence_ids"], source_kind="investigation",
-                            source_id=item["investigation_id"], label="檢視待查證據")
+                if show_tech_details():
+                    st.caption("待補欄位：" + ("、".join(MISSING_FIELD_LABELS.get(name, name)
+                                                      for name in item["missing_fields"]) or "未列出"))

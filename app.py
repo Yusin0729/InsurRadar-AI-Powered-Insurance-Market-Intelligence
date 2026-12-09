@@ -19,7 +19,8 @@ def main():
     begin_evidence_run()
     dataset, notices = load_app_dataset()
     render_shell(dataset, notices)
-    page = st.navigation([
+    # 以 dict 建立導覽，側邊欄顯示「分析」群組標題；頁面與網址不變。
+    page = st.navigation({"分析": [
         # 預設頁固定使用網址根目錄（/），Streamlit 會忽略其 url_path。
         st.Page(lambda: render_dashboard(dataset), title="總覽儀表板", icon=":material/dashboard:",
                 default=True),
@@ -28,7 +29,7 @@ def main():
         st.Page(lambda: render_market(dataset), title="市場情報追蹤", icon=":material/insights:", url_path="market"),
         st.Page(lambda: render_assistant(dataset), title="AI 分析與 RAG 助手",
                 icon=":material/psychology:", url_path="assistant"),
-    ])
+    ]})
     # 比較條件元件只在競品比較庫出現；其他頁由入口保留值，報告匯出仍可讀取。
     # 元件須由入口（非頁面）建立：Streamlit 切頁時會捨棄頁面元件尚未處理的輸入。
     show_filters = page.title == COMPARISON_TITLE

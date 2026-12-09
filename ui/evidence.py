@@ -5,6 +5,7 @@ import streamlit as st
 from services.data_service import get_evidence, get_insights
 from services.validation import validate_insight_evidence
 from ui.snapshot import snapshot_report
+from ui.view_mode import show_tech_details
 
 
 DIALOG_KEYS = ("evidence_dialog_context", "active_evidence_id", "_evidence_choice_id", "_evidence_open_requested")
@@ -113,25 +114,36 @@ def find_insight(dataset, context):
 def evidence_dialog(dataset, context, report):
     if st.session_state.get("evidence_dialog_context") != context:
         return
+    tech = show_tech_details()
     if dataset["data_mode"] == "mock":
         st.warning("Mock Data／模擬證據與模擬複核紀錄，非真實官方文件或市場驗證。")
-    st.caption(f"來源：{context['source_kind']} / {context['source_id']}｜資料集：{dataset['dataset_id']}")
+    if tech:
+        st.caption(f"來源：{context['source_kind']} / {context['source_id']}｜資料集：{dataset['dataset_id']}")
     evidence_ids = context["evidence_ids"]
     if not evidence_ids:
-        st.info("未提供證據 ID，無法檢視原始依據。")
+        st.info("未提供證據 ID，無法檢視原始依據。" if tech else "這項內容沒有附上來源資料。")
     else:
         records = {eid: get_evidence(dataset, eid) for eid in evidence_ids}
         if st.session_state.get("active_evidence_id") not in evidence_ids:
             st.session_state["active_evidence_id"] = evidence_ids[0]
         st.session_state["_evidence_choice_id"] = st.session_state["active_evidence_id"]
+        positions = {eid: number for number, eid in enumerate(evidence_ids, 1)}
+
+        def choice_label(eid):
+            title = records[eid]["source_title"] if records[eid] else "找不到這筆來源"
+            # 一般模式以序號取代證據 ID。
+            return f"{eid}｜{title}" if tech else f"來源 {positions[eid]}｜{title}"
+
         evidence_id = st.selectbox(
-            "切換證據", evidence_ids, key="_evidence_choice_id", on_change=save_active_evidence,
-            format_func=lambda eid: f"{eid}｜{records[eid]['source_title'] if records[eid] else '證據不存在'}",
+            "切換證據" if tech else "切換來源", evidence_ids, key="_evidence_choice_id",
+            on_change=save_active_evidence, format_func=choice_label,
         )
         evidence = records[evidence_id]
-        st.caption(f"證據 ID：{evidence_id}")
+        if tech:
+            st.caption(f"證據 ID：{evidence_id}")
         if evidence is None:
-            st.error(f"證據不存在：{evidence_id}。請確認引用 ID，或切換其他證據。")
+            st.error(f"證據不存在：{evidence_id}。請確認引用 ID，或切換其他證據。" if tech
+                     else "找不到這筆來源資料，請切換其他來源。")
         else:
             gaps = evidence_gaps(report, evidence_id)
             if gaps:
@@ -139,7 +151,7 @@ def evidence_dialog(dataset, context, report):
                     st.warning(gap)
             elif report["errors"]:
                 st.warning("資料含驗證錯誤，無法確認證據完整性。")
-            else:
+            elif tech:
                 st.caption("本筆證據欄位完整；完整性不代表原文已支持觀察結論。")
             st.subheader(evidence["source_title"])
             with st.container(border=True, key="evidence_excerpt"):

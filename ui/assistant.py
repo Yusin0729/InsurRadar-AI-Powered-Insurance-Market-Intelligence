@@ -1,4 +1,4 @@
-"""RAG 智慧問答頁（單欄對話）；外部套件：streamlit、google-genai、numpy（C 組檢索器）。
+"""RAG 智慧問答頁（左欄對話、右欄範例問題與說明）；外部套件：streamlit、google-genai、numpy（C 組檢索器）。
 
 AI 重點觀察與待追查事項集中於總覽儀表板，本頁不重複顯示。
 """
@@ -10,9 +10,10 @@ import streamlit as st
 from services.c_integration import describe_mode, get_retriever
 from services.demo_cache import answer_with_demo_cache
 from services.rag_service import answer_rag_query
-from ui.cards import badge_line
+from ui.cards import badge_line, section_card
 from ui.common import render_page_header
 from ui.evidence import evidence_button
+from ui.view_mode import show_tech_details
 
 TAIPEI = timezone(timedelta(hours=8))  # 台灣無日光節約，固定 UTC+8
 
@@ -40,22 +41,32 @@ def render_answer(dataset, idx, msg):
         st.error(msg["content"])
         return
     st.write(msg["content"])
+    tech = show_tech_details()
     badges = []
     if msg.get("from_cache"):
-        badges.append(("快取回答", "violet"))
+        badges.append(("快取回答" if tech else "預存回答", "violet"))
     if status == "success":
-        badges += [("引用與內容檢查通過", "green"), ("語意支持性未驗證", "orange")]
+        badges += ([("引用與內容檢查通過", "green"), ("語意支持性未驗證", "orange")] if tech
+                   else [("引用已核對", "green"), ("內容待人工確認", "orange")])
     if msg.get("is_mock"):
         badges.append(("模擬資料", "gray"))
     if badges:
         st.markdown(badge_line(badges))
     if msg.get("from_cache"):
-        st.caption(cache_label(msg))
+        st.caption(cache_label(msg) if tech else "這是預先產生的回答，不是本次即時生成。")
     citations = msg.get("citations", [])
     if citations:
         evidence_button(dataset, citations, source_kind="rag_answer", source_id=f"msg_{idx}",
                         label="檢視回答依據")
     retrieved = msg.get("retrieved_evidence", [])
+    if not tech:
+        # 一般模式只列參考來源的標題與摘錄，不顯示 ID、相關度與檢查流程。
+        if retrieved:
+            with st.expander(f"參考資料（{len(retrieved)} 筆）"):
+                for item in retrieved:
+                    st.markdown(f"**《{item['source_title']}》**")
+                    st.write(item["excerpt"])
+        return
     if status == "success" or msg.get("is_mock") or citations or retrieved:
         with st.expander("回答依據與檢查說明" + (f"（檢索片段 {len(retrieved)} 筆）" if retrieved else "")):
             if status == "success":
@@ -79,13 +90,26 @@ def render_samples(dataset):
         "各家美元保單投保年齡限制為何？",
     ]
     selected = None
-    with st.container(border=True):
-        st.write("**可以這樣問**")
-        st.caption("詢問各公司宣告利率、繳費年期、投保規則或市場情報；有效引用可開啟原文，資料不足時會明確回覆。")
+    with section_card("可以這樣問", "samples", "點選直接提問；資料不足時會明確回覆"):
         for idx, text in enumerate(sample_questions):
             if st.button(text, key=f"btn_sample_q_{idx}", icon=":material/chat:", width="stretch"):
                 selected = text
     return selected
+
+
+def render_scope(dataset):
+    """問答檢索的資料範圍；數字直接取自目前快照。"""
+    tech = show_tech_details()
+    with section_card("資料範圍", "scope", "問答只檢索目前載入的快照" if tech else "問答只使用目前載入的資料"):
+        mode = (":orange-badge[Mock Data／模擬資料]" if dataset["data_mode"] == "mock"
+                else ":green-badge[真實資料]")
+        st.markdown(mode)
+        as_of = dataset["as_of"][:16].replace("T", " ")
+        st.caption(f"資料基準：{as_of}｜資料集：{dataset['dataset_id']}" if tech else f"資料基準：{as_of}")
+        st.markdown(badge_line([(f"商品 {len(dataset['products'])}", "gray"),
+                                (f"來源文件 {len(dataset['evidence'])}" if not tech
+                                 else f"證據 {len(dataset['evidence'])}", "gray"),
+                                (f"情報 {len(dataset['news'])}", "gray")]))
 
 
 def ask(dataset, query):
@@ -94,7 +118,8 @@ def ask(dataset, query):
         "dataset_id": dataset["dataset_id"],
         "content": query,
     })
-    with st.spinner("正在檢索相關保單與證據，並由 Gemini 生成解答..."):
+    with st.spinner("正在檢索相關保單與證據，並由 Gemini 生成解答..." if show_tech_details()
+                    else "正在查找相關資料並產生回答…"):
         retriever = get_retriever(dataset)
         result = answer_with_demo_cache(query, dataset, retriever=retriever, answer_fn=answer_rag_query)
         st.session_state["rag_chat_messages"].append({
@@ -121,28 +146,41 @@ def ask(dataset, query):
 
 
 def render_assistant(dataset):
+    tech = show_tech_details()
     render_page_header(dataset, "AI 分析與 RAG 助手",
-                       "以自然語言詢問目前快照，回答附可追溯引用 · AI 重點觀察與待追查事項請見總覽儀表板")
+                       "以自然語言詢問目前快照，回答附可追溯引用 · AI 重點觀察與待追查事項請見總覽儀表板" if tech
+                       else "用一般問句詢問商品、利率與市場情報，回答會附上參考來源")
     source_note = "Mock 表示來源為模擬資料。" if dataset["data_mode"] == "mock" else "來源為目前真實資料快照，數值須以原始文件為準。"
-    with st.expander("本頁說明"):
-        st.info(f"問答會檢索目前快照並呼叫 Gemini；{source_note}引用與內容檢查只確認來源可追溯，不代表語意支持性或人工複核已通過。每次問題獨立檢索，不解析前文指代。")
-        if dataset["data_mode"] == "mock":
-            st.caption("Mock Data／模擬觀察、來源與複核紀錄，不代表真實市場結論。")
-        st.caption("展示完整快照，不套用競品比較或市場情報篩選。")
-
     st.session_state.setdefault("rag_chat_messages", [])
     messages = st.session_state["rag_chat_messages"]
-    _, clear = st.columns([5, 1])
-    if clear.button("清空對話", key="btn_clear_rag_chat", icon=":material/delete:", width="stretch"):
-        st.session_state["rag_chat_messages"] = []
-        st.rerun()
-    selected_sample = render_samples(dataset) if not messages else None
-    for idx, msg in enumerate(messages):
-        with st.chat_message(msg["role"]):
-            if msg["role"] == "user":
-                st.write(msg["content"])
+    with st.container(key="grid_assistant"):
+        chat_col, side_col = st.columns([2, 1])
+    with chat_col:
+        with section_card("對話", "chat", f"共 {len(messages)} 則訊息" if messages else "尚未提問"):
+            if st.button("清空對話", key="btn_clear_rag_chat", icon=":material/delete:"):
+                st.session_state["rag_chat_messages"] = []
+                st.rerun()
+            if not messages:
+                st.caption("在下方輸入問題，或點選右側範例問題開始。")
+            for idx, msg in enumerate(messages):
+                with st.chat_message(msg["role"]):
+                    if msg["role"] == "user":
+                        st.write(msg["content"])
+                    else:
+                        render_answer(dataset, idx, msg)
+    with side_col:
+        selected_sample = render_samples(dataset)
+        render_scope(dataset)
+        with section_card("使用說明", "help"):
+            if tech:
+                st.info(f"問答會檢索目前快照並呼叫 Gemini；{source_note}引用與內容檢查只確認來源可追溯，不代表語意支持性或人工複核已通過。每次問題獨立檢索，不解析前文指代。")
+                if dataset["data_mode"] == "mock":
+                    st.caption("Mock Data／模擬觀察、來源與複核紀錄，不代表真實市場結論。")
+                st.caption("展示完整快照，不套用競品比較或市場情報篩選。")
             else:
-                render_answer(dataset, idx, msg)
+                st.info("回答會附上參考來源，但內容仍需人工確認。每個問題都獨立回答，請把條件寫完整。")
+                if dataset["data_mode"] == "mock":
+                    st.caption("目前使用模擬資料，不代表真實市場結論。")
     # chat_input 位於頁面主體（不在欄或容器內），會固定在畫面底部。
     chat_query = st.chat_input("請輸入關於商品、宣告利率或市場情報之問題...", key="assistant_rag_chat_input")
     active_query = selected_sample or chat_query

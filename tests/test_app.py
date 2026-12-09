@@ -199,7 +199,9 @@ class AppTests(AppTestCase):
         values = {item.label: int(item.value) for item in self.app.metric}
         self.assertEqual(values, {"保險公司數": 5, "商品數": 6, "觀察數": 3, "未結案待追查數": 3})
         self.assertIn("統計範圍：完整資料快照", self.messages("caption"))
-        self.assertEqual(int(self.app.dataframe[0].value["商品數"].sum()), 6)
+        # 公司表改為商品分布環圈圖：檢查圖表資料來源仍是完整快照，且圖表有實際渲染。
+        self.assertEqual(sum(row["商品數"] for row in dashboard_data(self.dataset)["company_rows"]), 6)
+        self.assertGreater(len(self.app.get("vega_lite_chart")), 0)
         self.assertNotIn("filter_company_ids", [item.key for item in self.app.multiselect])
         self.assertEqual(self.app.session_state["filter_company_ids"], ["mock_company_001"])
 
@@ -295,8 +297,10 @@ class AppTests(AppTestCase):
             self.dataset[collection] = []
         self.switch_to("總覽儀表板")
         self.assertTrue(all(int(item.value) == 0 for item in self.app.metric))
-        for message in ("目前沒有觀察資料", "目前沒有市場情報", "目前沒有商品與公司資料", "目前沒有待追查事項"):
+        for message in ("目前沒有觀察資料", "目前沒有市場情報", "目前沒有待追查事項"):
             self.assertIn(message, self.messages("info"))
+        # 商品分布卡已移除；沒有公司資料時改由第一張 KPI 卡的說明文字提示。
+        self.assertIn("目前沒有商品與公司資料", self.messages("caption"))
 
     def test_dataset_change_invalidates_old_dialog(self):
         self.app.button(key="evidence_open_product_mock_product_001").click().run()

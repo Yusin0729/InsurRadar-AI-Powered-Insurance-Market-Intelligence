@@ -8,6 +8,7 @@ import streamlit as st
 
 from services.data_service import get_rate_changes, get_rate_trend
 from ui.evidence import evidence_button
+from ui.view_mode import show_tech_details
 
 
 RATE_NOTE = "宣告利率非保證，可能調整"
@@ -16,6 +17,13 @@ SERIES_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17
 SERIES_SHAPES = ["circle", "square", "triangle-up", "diamond", "cross", "triangle-down",
                  "triangle-right", "triangle-left"]
 SERIES_DASHES = [[1, 0], [6, 3], [2, 2], [8, 3, 2, 3], [10, 4], [4, 2], [1, 3], [12, 3, 3, 3]]
+
+
+def readable(chart):
+    """圖表文字（座標軸、圖例、標示、提示框）統一 14px，與全站最小字級一致。"""
+    return (chart.configure_axis(labelFontSize=14, titleFontSize=14)
+            .configure_legend(labelFontSize=14, titleFontSize=14)
+            .configure_text(fontSize=14))
 
 
 def format_decimal(value, sign=""):
@@ -121,10 +129,13 @@ def render_rate_trend(dataset, product_ids=None):
         st.info(f"目前範圍有 {len(trend['series'])} 條走勢，圖上難以辨識；請縮小範圍至 {len(SERIES_COLORS)} 條以內。"
                 "月異動表仍完整列出。")
     else:
-        st.altair_chart(trend_chart(trend, get_rate_trend(dataset)["series"]), width="stretch",
+        st.altair_chart(readable(trend_chart(trend, get_rate_trend(dataset)["series"])), width="stretch",
                         alt="各商品宣告利率逐月走勢折線圖；異動數值可於月異動表查閱。")
-    st.caption(f"{RATE_NOTE}，也不是保證報酬或 IRR。縱軸非從零起，高低差請以數值為準；"
-               "缺值月份斷線，不沿用、不補值；顏色與圖例順序不代表排名。")
+    if show_tech_details():
+        st.caption(f"{RATE_NOTE}，也不是保證報酬或 IRR。縱軸非從零起，高低差請以數值為準；"
+                   "缺值月份斷線，不沿用、不補值；顏色與圖例順序不代表排名。")
+    else:
+        st.caption(f"{RATE_NOTE}。縱軸未從 0 開始，高低差請以數值為準；缺資料的月份不補值。")
     return True
 
 
@@ -146,7 +157,8 @@ def render_change_table(dataset, changes, *, key):
         st.info("沒有相鄰兩個月都有數值且適用條件相同的資料，無法計算月增減。")
         return
     st.caption(f"可比較 {len(changes)} 組相鄰月份，其中 {len(moved)} 組有增減。"
-               "只比較同商品且適用條件相同者；條件待補時僅代表兩期紀錄都未載明條件，仍須核對來源。")
+               + ("只比較同商品且適用條件相同者；條件待補時僅代表兩期紀錄都未載明條件，仍須核對來源。"
+                  if show_tech_details() else "只比較同商品、同條件的數值。"))
     shown = changes if st.checkbox("顯示持平月份", key=f"{key}_show_flat") else moved
     if not shown:
         st.info("可比較的月份均持平，沒有增減。")
@@ -160,7 +172,8 @@ def render_change_table(dataset, changes, *, key):
         st.session_state.pop(choice_key, None)
     choice = st.selectbox("選擇異動紀錄以檢視證據", list(labels), format_func=labels.get, key=choice_key)
     selected = next(item for item in shown if item["to_rate_id"] == choice)
-    st.caption("前後兩期證據 ID：" + ("、".join(selected["evidence_ids"]) or "資料待補"))
+    if show_tech_details():
+        st.caption("前後兩期證據 ID：" + ("、".join(selected["evidence_ids"]) or "資料待補"))
     evidence_button(dataset, selected["evidence_ids"], source_kind="rate_change", source_id=choice,
                     label="檢視前後兩期證據")
 

@@ -49,9 +49,7 @@ def _report_cached(digest, schema_key, _dataset):
 def load_snapshot(path, loader):
     """載入快照並記住內容雜湊；loader 若不是正式載入服務（例如測試替身）則不快取。"""
     st.session_state.pop(_LOADED_KEY, None)
-    target = Path(path) if path else data_service.DEFAULT_DATASET_PATH
-    if not target.is_absolute():
-        target = data_service.PROJECT_ROOT / target
+    target = data_service.resolve_dataset_path(path or None)
     keys = _file_key(target), _file_key(data_service.SCHEMA_PATH)
     if loader is not data_service.load_dataset or None in keys:
         return read_snapshot(path, loader)

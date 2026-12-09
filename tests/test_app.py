@@ -520,6 +520,20 @@ class DemoCacheAppTests(AppTestCase):
         self.assertNotIn("快取回答", self.messages("caption"))
 
 
+class MissingSnapshotTests(unittest.TestCase):
+    """網站不內建模擬資料：真實快照不存在時顯示放置說明並停止，不改用其他快照。"""
+
+    def test_missing_real_snapshot_shows_setup_message(self):
+        missing = Path(__file__).resolve().parent / "fixtures" / "not_exist" / "dataset.json"
+        with patch("services.data_service.DEFAULT_DATASET_PATH", missing), \
+                patch.dict("os.environ", {"INSURRADAR_DATASET_PATH": ""}):
+            app = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
+        self.assertEqual([item.message for item in app.exception], [])
+        self.assertIn("尚未放入真實資料快照", "\n".join(item.value for item in app.error))
+        self.assertIn("data/real/", "\n".join(item.value for item in app.markdown))
+        self.assertEqual(len(app.metric), 0)
+
+
 REAL_DATASET = Path(__file__).resolve().parents[1] / "data" / "real" / "dataset.json"
 
 

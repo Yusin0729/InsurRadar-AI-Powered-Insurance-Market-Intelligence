@@ -164,7 +164,7 @@ U 色票是專案自訂設計方向，非官方品牌色碼或官方網站宣稱
 ├─ .streamlit/config.toml
 ├─ docs/HANDOFF.md                 # 本次新增
 ├─ schemas/dataset.schema.json
-├─ data/mock/dataset.json
+├─ tests/fixtures/mock_dataset.json   # 測試專用模擬快照（網站不載入）
 ├─ services/
 │  ├─ data_service.py
 │  └─ validation.py
@@ -238,7 +238,7 @@ get_evidence(dataset, evidence_id) -> dict | None
 get_investigations(dataset, *, product_ids=None, priority=None, status=None) -> list[dict]
 ```
 
-- 預設載入 `data/mock/dataset.json`；自訂路徑須明確傳入，相對路徑以專案根目錄解析。失敗不自動降級或補造資料。UI 只經服務讀取，不自行開 JSON。
+- 預設載入真實快照 `data/real/dataset.json`（不存在時頁面顯示放置說明並停止）；模擬快照只在 `tests/fixtures/` 供測試使用；自訂路徑須明確傳入，相對路徑以專案根目錄解析。失敗不自動降級或補造資料。UI 只經服務讀取，不自行開 JSON。
 - 例外：`DatasetLoadError`、其子類 `DatasetValidationError(report)`；合法待補以 `DatasetWarning` 提醒。
 - ID 篩選的 `None` 表示不限；空清單不是不限。UI 在公司等未選情況主動轉成 `None`。`get_insights` 篩選要求該觀察的非空商品集合全部在範圍內；待查以商品交集篩選。
 - 年期 0 是躉繳、年齡 0 有效；年期與年齡必須命中同一條規則，未知年齡不視為符合。不可推斷其他文字核保條件。
@@ -247,7 +247,7 @@ get_investigations(dataset, *, product_ids=None, priority=None, status=None) -> 
 
 `validation.py`：`validate_dataset(dataset, schema)` 回傳 `errors`、`warnings`、`counts`；errors 阻止載入，warnings 保留合法缺值。檢查 Schema／格式、主鍵、商品與證據關聯、投保規則及摘要引用範圍、年齡／日期順序、利率唯一性與月份交集、非有限數值、來源／複核時間不得晚於快照、複核狀態與人員／時間一致、路徑安全及 Mock／real 一致性。JSON 讀取另拒絕重複欄位、NaN／Infinity。
 
-Mock／真實隔離：每筆 `is_mock`、ID 的 `mock_` 前綴、`generation_mode`、來源類型與快照模式須一致。Mock 來源網址必須 null，Mock 本機證據路徑須在 `data/mock/`；真實資料不能用此路徑或混入模擬生成內容。真實模式 `mock_notice` 為 null。`local_path` 僅是定位資訊，目前不讀檔或渲染 PDF。
+Mock／真實隔離：每筆 `is_mock`、ID 的 `mock_` 前綴、`generation_mode`、來源類型與快照模式須一致。Mock 來源網址必須 null，Mock 本機證據路徑須在 `tests/fixtures/`；真實資料不能用此路徑或混入模擬生成內容。真實模式 `mock_notice` 為 null。`local_path` 僅是定位資訊，目前不讀檔或渲染 PDF。
 
 **C 組預定接入，尚非既定 API：** 由獨立轉接層將 C 組輸出映射為現有快照，先驗證再交給 UI，保留既有服務簽章及 Mock 路徑。`search()` 尚不存在；參數、回傳格式、top-k、篩選、錯誤／逾時、傳輸方式及 evidence_id 對應均待與 C 組確認。建議結果至少能映射證據 ID、原文與來源定位；此為協作建議，不能當已確認契約。不直接把檢索分數當成結論已驗證。
 

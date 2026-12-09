@@ -20,6 +20,8 @@ COLLECTION_IDS = {
 }
 
 FORMAT_CHECKER = FormatChecker()
+# 模擬快照只存在測試資料夾；其證據定位路徑必須在此，真實資料不得使用。
+MOCK_PATH_PREFIX = "tests/fixtures/"
 
 
 @FORMAT_CHECKER.checks("date", raises=ValueError)
@@ -275,7 +277,7 @@ def validate_dataset(dataset: dict, schema: dict) -> dict:
             normalized = local_path.replace("\\", "/")
             if normalized.startswith("/") or ":" in normalized or ".." in PurePosixPath(normalized).parts:
                 add("errors", "unsafe_local_path", f"{path}/local_path", "證據路徑必須是無上層跳脫的專案相對路徑。", record_id)
-            elif mock_mode != normalized.startswith("data/mock/"):
+            elif mock_mode != normalized.startswith(MOCK_PATH_PREFIX):
                 add("errors", "evidence_path_mode", f"{path}/local_path", "Mock 證據檔案與真實資料路徑必須分離。", record_id)
         gaps = _evidence_gaps(evidence)
         if gaps:

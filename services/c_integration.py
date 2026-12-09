@@ -5,8 +5,8 @@ D 組只需在兩處呼叫本模組（ui/common.py、ui/assistant.py 已接上�
 2. ui/assistant.py 的問答：answer_rag_query(..., retriever=get_retriever(dataset))
 
 規則：
-- 未設定 INSURRADAR_DATASET_PATH 時回傳 None，data_service 照舊載入 Mock 快照；
-  不自動切換、也不在載入失敗時降級成 Mock（沿用 HANDOFF 的「不自動降級」）。
+- 未設定 INSURRADAR_DATASET_PATH 時回傳 None，data_service 載入預設真實快照 data/real/dataset.json；
+  不自動切換、也不在載入失敗時改用其他快照（沿用 HANDOFF 的「不自動降級」）。
 - 檢索器依 dataset_id 快取在記憶體；dataset_id 是快照的不可變識別，內容變更必須換 ID。
 - 向量索引只為真實快照寫入 data/real/index/（已被 .gitignore 排除）；
   Mock 快照不寫檔，避免 Mock 與真實資料路徑混用。
@@ -33,7 +33,7 @@ _retrievers: dict[str, HybridRetriever] = {}
 
 
 def get_dataset_path() -> str | None:
-    """回傳環境變數指定的快照路徑；未設定或空白時回傳 None（＝預設 Mock）。"""
+    """回傳環境變數指定的快照路徑；未設定或空白時回傳 None（＝預設真實快照）。"""
     value = (os.getenv(DATASET_PATH_ENV) or "").strip()
     return value or None
 

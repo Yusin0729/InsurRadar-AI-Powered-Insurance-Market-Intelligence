@@ -1,7 +1,7 @@
 """預先建立向量索引快取，Demo 現場只需嵌入使用者問題。
 
 用法（在專案根目錄，需已設定 GEMINI_API_KEY）：
-    python -m tools.build_index                      # 使用 INSURRADAR_DATASET_PATH 或預設 Mock 快照
+    python -m tools.build_index                      # 使用 INSURRADAR_DATASET_PATH 或預設真實快照
     python -m tools.build_index data/real/dataset.json
 
 索引對象為快照 evidence 的原文（含 tools/add_pdf_evidence.py 加入的 PDF 段落）。

@@ -77,7 +77,7 @@ python -B -m unittest discover -s tests -v
 
 | 環境變數 | 預設 | 說明 |
 | --- | --- | --- |
-| `INSURRADAR_DATASET_PATH` | 空＝Mock | 專案相對路徑或絕對路徑 |
+| `INSURRADAR_DATASET_PATH` | 空＝`data/real/dataset.json` | 專案相對路徑或絕對路徑 |
 | `INSURRADAR_OFFLINE` | 空 | 設為 `1` 時不呼叫嵌入 API，只用關鍵字檢索（現場網路不穩時的備援） |
 | `GEMINI_EMBED_MODEL` | `gemini-embedding-001` | 向量嵌入模型 |
 | `GEMINI_API_KEY` | 無 | 沿用 D 組 `get_gemini_config()`：環境變數 > Streamlit Secrets |
@@ -96,7 +96,7 @@ python -B -m unittest discover -s tests -v
 
 | 檔案 | 必填 | 重點 |
 | --- | --- | --- |
-| evidence.csv | 是 | `source_type` 只能是 `official_page`／`pdf`／`news`；`excerpt` 一字不改貼原文；`pdf` 必填 `page`；`source_url` 或 `local_path` 至少一個；`captured_at` 必填；`local_path` 用專案相對路徑，不可放在 `data/mock/`；`human_review_status` 為 `unreviewed`／`confirmed`／`rejected`，非 unreviewed 時必填複核者與時間 |
+| evidence.csv | 是 | `source_type` 只能是 `official_page`／`pdf`／`news`；`excerpt` 一字不改貼原文；`pdf` 必填 `page`；`source_url` 或 `local_path` 至少一個；`captured_at` 必填；`local_path` 用專案相對路徑，不可放在 `tests/fixtures/`；`human_review_status` 為 `unreviewed`／`confirmed`／`rejected`，非 unreviewed 時必填複核者與時間 |
 | products.csv | 是 | `benefits`、`channels` 用分號分隔；商品 `evidence_ids` 可留空，轉換時會自動併入投保規則引用的證據 |
 | eligibility.csv | 是 | 一個年期一列；躉繳填 `0`；年齡不知道就留空（會顯示資料不足，不會被當成符合） |
 | rates.csv | 是 | `rate_percent` 可寫 `4.1` 或 `4.1%`；`period_month` 為 `YYYY-MM`；生效期間要和月份有交集；同商品、同月份、同條件不可重複 |

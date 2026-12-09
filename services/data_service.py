@@ -15,7 +15,8 @@ from .validation import validate_dataset
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "mock" / "dataset.json"
+# 網站只載入真實快照（data/real 不進版本庫，需另外放入）；模擬快照僅存於 tests/fixtures 供測試使用。
+DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "real" / "dataset.json"
 SCHEMA_PATH = PROJECT_ROOT / "schemas" / "dataset.schema.json"
 
 
@@ -66,15 +67,19 @@ def load_schema() -> dict:
     return _read_json(SCHEMA_PATH)
 
 
+def resolve_dataset_path(dataset_path: str | Path | None = None) -> Path:
+    """未指定時為預設真實快照路徑；相對路徑以專案根目錄解析。"""
+    path = DEFAULT_DATASET_PATH if dataset_path is None else Path(dataset_path)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
 def load_dataset(dataset_path: str | Path | None = None) -> dict:
-    """載入並驗證快照；預設為 Mock，自訂路徑須明確傳入，不自動降級或補值。
+    """載入並驗證快照；預設為真實快照，檔案不存在時拋出錯誤，不自動改用模擬資料或補值。
 
     Schema／關聯錯誤會拋出 DatasetValidationError；合法缺值透過
     DatasetWarning 提醒。需要逐筆報告時，使用 validate_dataset(data, load_schema())。
     """
-    path = DEFAULT_DATASET_PATH if dataset_path is None else Path(dataset_path)
-    if not path.is_absolute():
-        path = PROJECT_ROOT / path
+    path = resolve_dataset_path(dataset_path)
     dataset = _read_json(path)
     schema = load_schema()
     try:

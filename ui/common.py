@@ -8,7 +8,7 @@ import re
 import streamlit as st
 
 from services.data_service import (
-    DatasetLoadError, get_declared_rates, get_products, load_dataset,
+    DatasetLoadError, get_declared_rates, get_products, load_dataset, resolve_dataset_path,
 )
 from services.c_integration import get_dataset_path
 from ui.evidence import close_evidence_dialog
@@ -53,13 +53,23 @@ SIDEBAR_BRAND = """<svg xmlns="http://www.w3.org/2000/svg" width="238" height="5
 def load_app_dataset():
     """僅經由既有服務載入及驗證；檔案未變更時使用快取，錯誤時停止，不降級為其他快照。
 
-    INSURRADAR_DATASET_PATH 有值時載入該快照（C 組真實資料），否則為預設 Mock。
+    INSURRADAR_DATASET_PATH 有值時載入該快照，否則載入預設真實快照 data/real/dataset.json。
+    網站不再內建模擬資料；快照不存在時顯示放置說明並停止。
     """
+    path = get_dataset_path()
     try:
-        return load_snapshot(get_dataset_path(), load_dataset)
+        return load_snapshot(path, load_dataset)
     except DatasetLoadError as error:
-        st.error("資料快照無法載入，請檢查資料檔與驗證結果。")
-        st.code(str(error), language=None)
+        target = resolve_dataset_path(path)
+        if not target.exists():
+            # 最常見的情況：尚未放入真實快照；給出放置方式，而非只顯示技術錯誤。
+            st.error("資料快照無法載入：尚未放入真實資料快照，目前無法顯示內容。")
+            st.markdown(f"找不到資料檔：`{target}`  \n"
+                        "請將 C 組提供的整個 `data/real/` 資料夾放到專案根目錄，"
+                        "或在 `.env` 設定 `INSURRADAR_DATASET_PATH` 指向快照檔後重新整理。")
+        else:
+            st.error("資料快照無法載入，請檢查資料檔與驗證結果。")
+            st.code(str(error), language=None)
         st.stop()
 
 

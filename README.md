@@ -42,7 +42,7 @@ B 組人工校對表 ───┘                              data/real/dataset
 ```
 
 - **資料快照**：一份 JSON 包含商品、投保規則、各月宣告利率、證據、觀察、待追查事項。每筆商品與利率都指向證據 ID；`dataset_id` 是快照的不可變識別，內容一改就換新 ID。
-- **驗證**：`services/validation.py` 依 `schemas/dataset.schema.json` 檢查結構，並檢查引用的證據存在、證據的商品關聯一致、來源日期不晚於快照時間等。驗證失敗時頁面顯示錯誤並停止，**不會自動退回 Mock**。
+- **驗證**：`services/validation.py` 依 `schemas/dataset.schema.json` 檢查結構，並檢查引用的證據存在、證據的商品關聯一致、來源日期不晚於快照時間等。驗證失敗時頁面顯示錯誤並停止，**不會改用其他快照**。
 - **檢索**：`HybridRetriever` 實作 D 組定義的 `BaseRetriever.search(query, top_k)`（契約見 `docs/RETRIEVER_CONTRACT.md`）。回傳的 `excerpt` 一定是快照原文的連續片段。沒有 API Key、設定離線或嵌入 API 失敗時，自動改用關鍵字檢索，不拋例外。
 - **引用檢查**：送模型前檢查每筆檢索結果的證據 ID、來源與原文是否對得上目前快照；模型回應必須是固定 JSON（answer、citations、has_sufficient_evidence），引用必須屬於當次檢索結果。模型自稱依據不足時只顯示固定的「資料不足」文案；無引用、引用不合法或內容檢查未通過時攔截回答並顯示原因。內容檢查（`services/answer_checks.py`）：回答中的百分比、金額、年月、年齡與年期須出現在被引用的證據（或其對應的結構化利率／投保規則）；能明確判斷屬於哪個商品的百分比與年齡，還須出自該商品的被引用證據；不得使用「報酬率」「最好」「推薦」等字眼（否定或免責語境除外），不得把宣告利率說成保證；只缺「非保證，可能調整」註記時由程式補上固定註記，不改動數字。AI 觀察另依商品與月份核對宣告利率與利差。檢查只代表來源可追溯，不代表語意正確或已人工複核。
 - **Gemini 暫時性錯誤**：503 忙碌、429 額度、逾時會自動重試（最多 2 次，約多等 4.5 秒；已耗時 20 秒以上不再重試）；斷線不重試。仍失敗時，有同快照同題目的 Demo 快取就改用並標示，否則顯示中文提示。
@@ -67,7 +67,7 @@ python -m pip install -r requirements.txt
 | --- | --- | --- |
 | `GEMINI_API_KEY` | AI 功能需要 | Google Gemini API 金鑰。沒有金鑰時頁面照常顯示，AI 觀察與問答會提示尚未設定；檢索改用關鍵字 |
 | `GEMINI_MODEL` | 建議設定 | 程式預設 `gemini-3.5-flash-lite`，建議仍在 `.env` 明確設定（環境變數優先）。新申請的免費金鑰不能用舊的 `gemini-2.5-flash`（回 404） |
-| `INSURRADAR_DATASET_PATH` | 否 | 快照路徑（專案相對或絕對）。留空＝載入 Mock 快照；設為 `data/real/dataset.json` 載入真實快照 |
+| `INSURRADAR_DATASET_PATH` | 否 | 快照路徑（專案相對或絕對）。留空＝載入預設真實快照 `data/real/dataset.json` |
 | `INSURRADAR_OFFLINE` | 否 | 設為 `1` 時不呼叫嵌入 API，只用關鍵字檢索（現場網路不穩時的備援；問答本身仍需 Gemini） |
 | `GEMINI_EMBED_MODEL` | 否 | 向量嵌入模型，預設 `gemini-embedding-001` |
 | `INSURRADAR_DEMO_CACHE` | 否 | 設為 `1` 時，已快取的 Demo 題目直接顯示預先產生的回答、不呼叫 Gemini；未設定時只在 503／429 失敗時自動改用快取（見下方「Demo 問答快取」） |
@@ -80,8 +80,8 @@ python -m pip install -r requirements.txt
 python -B -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-- **Mock 快照**（預設）：`data/mock/dataset.json`，虛構的 5 家公司、6 項商品，頁面會標示 Mock／模擬資料。clone 後不需任何資料即可執行。
-- **真實快照**：在 `.env` 設 `INSURRADAR_DATASET_PATH=data/real/dataset.json`。**`data/real/` 不在公開 repo 中**（`.gitignore` 排除，內含官網原始回應、PDF 與索引），需另外取得整個資料夾放到專案內。
+- **真實快照**（預設）：`data/real/dataset.json`。**`data/real/` 不在公開 repo 中**（`.gitignore` 排除，內含官網原始回應、PDF 與索引），需另外取得整個資料夾放到專案內；未放入時頁面只顯示放置說明。放在其他位置時，在 `.env` 設 `INSURRADAR_DATASET_PATH`。
+- **模擬快照**：只保留在 `tests/fixtures/mock_dataset.json` 供自動測試使用（虛構的 5 家公司、6 項商品），網站不會載入。
 - 真實快照第一次提問時會讀取 `data/real/index/` 的向量索引快取；沒有快取時會現場嵌入全部片段（免費金鑰約 3 分鐘），建議先執行下方的 `build_index`。
 
 ## C 組資料管線（依序執行）
@@ -165,7 +165,7 @@ python -B -m unittest discover -s tests -v
 .venv/Scripts/python.exe -B -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-頁首顯示「真實資料快照」及 Dataset ID `candidate_2026_12_02_v7` 即為真實模式；未設定 `INSURRADAR_DATASET_PATH` 時載入 Mock 快照。
+頁首顯示「真實資料快照」及 Dataset ID `candidate_2026_12_02_v7` 即為真實模式；未設定 `INSURRADAR_DATASET_PATH` 時載入預設的 `data/real/dataset.json`。
 
 ### Demo 問答快取（建議現場開啟）
 
@@ -233,7 +233,6 @@ prompts/               RAG 問答、AI 觀察、欄位抽取的 Prompt
 schemas/               快照 JSON Schema
 tools/                 C 組資料管線工具
 templates/real_csv/    B 組填寫用 CSV 範本
-data/mock/             Mock 快照（公開）
 data/real/             真實快照、原始資料、索引（不公開）
-tests/                 unittest 測試；tests/data/ 為檢索評估題目
+tests/                 unittest 測試；tests/data/ 為檢索評估題目，tests/fixtures/ 為測試專用模擬快照
 ```

@@ -167,7 +167,8 @@ def render_rate_dots(month, valued):
                             scale=alt.Scale(domain=["本月最高", "其他"], range=[BRAND_GREENS[0], "#5B7268"]))
     labels = base.mark_text(align="left", dx=12, fontWeight="bold").encode(
         x=alt.X("宣告利率:Q", scale=x_scale), text="標示:N", color=label_color)
-    chart = (track + dots + labels).properties(height=max(140, 40 * len(data)))
+    # 圓點與標籤的顏色比例尺須各自獨立；共用時標籤會沿用圓點的淡綠，文字對比不足。
+    chart = (track + dots + labels).resolve_scale(color="independent").properties(height=max(140, 40 * len(data)))
     st.altair_chart(readable(chart), width="stretch",
                     alt=f"{month} 各商品宣告利率點圖，依商品原順序排列，非排名；深綠為本月最高值")
     leaders = "、".join(row["商品"] for row in valued if row["宣告利率"] == high)

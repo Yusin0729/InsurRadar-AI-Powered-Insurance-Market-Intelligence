@@ -174,3 +174,13 @@
 @media (max-width: 700px) {
     .st-key-kpis [data-testid="stMetric"] { padding: 0.75rem; }
 }
+/* AI 助手範例問題：文字可能折成兩行，改靠左對齊、圓角矩形（膠囊形配多行文字不易閱讀）。 */
+[class*="st-key-btn_sample_q_"] button {
+    justify-content: flex-start;
+    text-align: left;
+    border-radius: 14px;
+}
+/* 按鈕內層的 div／span 預設置中，須逐層改為靠左。 */
+[class*="st-key-btn_sample_q_"] button > div,
+[class*="st-key-btn_sample_q_"] button > div > span { justify-content: flex-start; }
+[class*="st-key-btn_sample_q_"] button p { text-align: left; }

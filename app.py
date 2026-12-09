@@ -18,6 +18,8 @@ def main():
                        initial_sidebar_state="auto")
     begin_evidence_run()
     dataset, notices = load_app_dataset()
+    # 先保留側邊欄位置：比較條件緊接在導覽下方，資料狀態與匯出報告在其後（側邊欄依建立順序排列）。
+    filter_slot = st.sidebar.container()
     render_shell(dataset, notices)
     # 以 dict 建立導覽，側邊欄顯示「分析」群組標題；頁面與網址不變。
     page = st.navigation({"分析": [
@@ -35,7 +37,7 @@ def main():
     show_filters = page.title == COMPARISON_TITLE
     sync_filter_state(dataset, widgets_rendered=show_filters)
     if show_filters:
-        render_sidebar_filters(dataset)
+        render_sidebar_filters(dataset, filter_slot)
     page.run()
     render_report_export(dataset)
     render_requested_evidence(dataset)

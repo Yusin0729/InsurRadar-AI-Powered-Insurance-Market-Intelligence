@@ -82,19 +82,24 @@ def render_answer(dataset, idx, msg):
                 st.write(item["excerpt"])
 
 
-def render_samples(dataset):
-    """尚無對話時顯示範例問題（直排、完整文字）；回傳被點選的問題。"""
+def sample_buttons(dataset):
+    """範例問題按鈕（直排、完整文字、靠左對齊）；回傳被點選的問題。"""
     sample_questions = [
         "模擬甲人壽一號商品宣告利率為何？" if dataset["data_mode"] == "mock" else "美利大運的宣告利率是多少？",
         "哪些保險商品提供 6 年期繳費方案？",
         "各家美元保單投保年齡限制為何？",
     ]
     selected = None
-    with section_card("可以這樣問", "samples", "點選直接提問；資料不足時會明確回覆"):
-        for idx, text in enumerate(sample_questions):
-            if st.button(text, key=f"btn_sample_q_{idx}", icon=":material/chat:", width="stretch"):
-                selected = text
+    for idx, text in enumerate(sample_questions):
+        if st.button(text, key=f"btn_sample_q_{idx}", icon=":material/chat:", width="stretch"):
+            selected = text
     return selected
+
+
+def render_samples(dataset):
+    """已有對話時，範例問題移到右欄的獨立卡片。"""
+    with section_card("可以這樣問", "samples", "點選直接提問；資料不足時會明確回覆"):
+        return sample_buttons(dataset)
 
 
 def render_scope(dataset):
@@ -157,11 +162,14 @@ def render_assistant(dataset):
         chat_col, side_col = st.columns([2, 1])
     with chat_col:
         with section_card("對話", "chat", f"共 {len(messages)} 則訊息" if messages else "尚未提問"):
+            selected_sample = None
             if st.button("清空對話", key="btn_clear_rag_chat", icon=":material/delete:"):
                 st.session_state["rag_chat_messages"] = []
                 st.rerun()
             if not messages:
-                st.caption("在下方輸入問題，或點選右側範例問題開始。")
+                # 空狀態直接放範例問題當引導，不留一大片空白。
+                st.caption("在下方輸入問題，或從以下範例開始；資料不足時會明確回覆。")
+                selected_sample = sample_buttons(dataset)
             for idx, msg in enumerate(messages):
                 with st.chat_message(msg["role"]):
                     if msg["role"] == "user":
@@ -169,7 +177,8 @@ def render_assistant(dataset):
                     else:
                         render_answer(dataset, idx, msg)
     with side_col:
-        selected_sample = render_samples(dataset)
+        if messages:
+            selected_sample = render_samples(dataset)
         render_scope(dataset)
         with section_card("使用說明", "help"):
             if tech:

@@ -198,10 +198,13 @@ def sync_filter_state(dataset, *, widgets_rendered):
         st.session_state["_filter_widgets_active"] = False
 
 
-def render_sidebar_filters(dataset):
-    """只在競品比較庫由入口呼叫；狀態已由 sync_filter_state 準備。"""
+def render_sidebar_filters(dataset, slot=None):
+    """只在競品比較庫由入口呼叫；狀態已由 sync_filter_state 準備。
+
+    slot 為入口預先建立的側邊欄容器，讓比較條件排在導覽正下方、資料狀態之前。
+    """
     companies, terms, months = filter_options(dataset)
-    with st.sidebar.expander("比較條件", expanded=True):
+    with (slot or st.sidebar).expander("比較條件", expanded=True):
         st.caption("篩選只影響競品比較庫與報告匯出，切換頁面後仍保留。")
         st.multiselect("保險公司", list(companies), format_func=companies.get,
                        key="filter_company_ids", placeholder="不限公司（可複選）",

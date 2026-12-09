@@ -92,14 +92,17 @@ def insight_badges(status):
 
 
 def render_share_list(rows):
-    """「名稱＋數量＋進度條」清單；rows 為 (名稱, 數量)，條長以最大值為滿格，只示相對多寡。"""
+    """「名稱＋數量＋占比＋進度條」清單；rows 為 (名稱, 數量)。
+
+    條長為占全部的比例（非以最大值為滿格），數量相同時不會每條都滿格、看不出差異。
+    """
     if not rows:
         st.caption("沒有可統計的資料。")
         return
-    peak = max(count for _, count in rows) or 1
+    total = sum(count for _, count in rows) or 1
     for label, count in rows:
-        st.markdown(f"{label}　**{count}**")
-        st.progress(count / peak)
+        st.markdown(f"{label}　**{count}**　:gray[{count / total:.0%}]")
+        st.progress(count / total)
 
 
 def meta_line(items):

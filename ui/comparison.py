@@ -11,7 +11,7 @@ from services.data_service import (
 from ui.cards import badge_line, render_kpi_cards, section_card
 from ui.common import format_term, get_filtered_products, render_page_header
 from ui.evidence import evidence_button
-from ui.rates import format_points, format_rate, product_labels, render_rate_section
+from ui.rates import format_points, format_rate, product_labels, rate_period_count, render_rate_section
 from ui.view_mode import show_tech_details
 
 
@@ -199,32 +199,46 @@ def render_product_detail(product, rates, period_month, dataset):
         st.caption("模擬資料，不代表真實市場資訊。")
 
 
-# 所有比較商品皆為同一句時，改以「—」顯示並於表下說明一次（僅限下列制式文字）。
+# 整列都是下列制式文字（沒有任何實際數值）時，改以「—」顯示並於表下說明一次。
 REPEATED_PLACEHOLDERS = {"無法比較（上月無相同條件的數值）", "未提供（不據此推定仍在售）",
                          "資料待補", "資料不足", "該月份無利率紀錄"}
 
 
 def collapse_repeated_rows(columns):
-    """回傳（新欄位, 說明清單）；只在兩個以上商品且整列為同一制式文字時合併。"""
+    """回傳（新欄位, 說明清單）；只在兩個以上商品且整列皆為制式文字時合併。
+
+    整列同一句：說明「皆為某句」；制式文字不只一種：少數狀態註明商品名稱，其餘以「其餘」帶過，
+    每個商品的狀態仍可從說明對回，不遺漏。
+    """
     if len(columns) < 2:
         return columns, []
     repeated = {}
     for row in next(iter(columns.values())):
-        values = {column[row] for column in columns.values()}
-        if len(values) == 1 and (value := values.pop()) in REPEATED_PLACEHOLDERS:
-            repeated[row] = value
+        values = {name: column[row] for name, column in columns.items()}
+        if all(value in REPEATED_PLACEHOLDERS for value in values.values()):
+            repeated[row] = values
     collapsed = {name: {row: ("—" if row in repeated else value) for row, value in column.items()}
                  for name, column in columns.items()}
-    return collapsed, [f"{row}：皆為「{value}」" for row, value in repeated.items()]
+    notes = []
+    for row, values in repeated.items():
+        common, _ = Counter(values.values()).most_common(1)[0]
+        others = [f"{name.replace(chr(92), '')}為「{value}」" for name, value in values.items() if value != common]
+        notes.append(f"{row}：皆為「{common}」" if not others
+                     else f"{row}：" + "、".join(others) + f"，其餘為「{common}」")
+    return collapsed, notes
 
 
 def render_product_list(products, product_index, label):
     if any(is_acceptance_unconfirmed(rule) for item in products for rule in item["eligibility_rules"]):
         st.caption("標示「未確認受理」的年期依文件版本登錄，目前是否仍受理投保未確認；篩選結果不代表可投保。")
+    # 欄寬以像素指定：商品名稱完整顯示；長文字欄（年期、通路）較寬，避免截斷與橫向捲動。
     st.dataframe(product_rows(products), hide_index=True, width="stretch",
                  column_order=["保險公司", "商品名稱", "幣別", "繳費年期與投保年齡", "通路"],
-                 column_config={"商品名稱": st.column_config.TextColumn(width="medium"),
-                                "繳費年期與投保年齡": st.column_config.TextColumn(width="large")})
+                 column_config={"保險公司": st.column_config.TextColumn(width=100),
+                                "商品名稱": st.column_config.TextColumn(width=250),
+                                "幣別": st.column_config.TextColumn(width=56),
+                                "繳費年期與投保年齡": st.column_config.TextColumn(width=330),
+                                "通路": st.column_config.TextColumn(width=200)})
     st.selectbox("選取商品查看詳情", list(product_index), index=None, format_func=label,
                  placeholder="請選取商品", key="_selected_product_id", on_change=save_selection,
                  args=("_selected_product_id", "selected_product_id"))
@@ -314,5 +328,9 @@ def render_comparison(dataset):
         render_selected_detail(product_index, rates, period_month, dataset)
     with section_card("並排比較", "side_by_side", "項目為列、商品為欄；欄位順序不代表排名"):
         comparison_ids = render_side_by_side(dataset, product_index, rates, period_month, label)
+    if rate_period_count(dataset, comparison_ids) < 2:
+        # 不足兩期時只留一行提示，不另佔一個大區塊。
+        render_rate_section(dataset, product_ids=comparison_ids, key="comparison_rate")
+        return
     with section_card("宣告利率走勢與月異動", "rate_trend", "套用上方並排比較所選商品"):
         render_rate_section(dataset, product_ids=comparison_ids, key="comparison_rate")

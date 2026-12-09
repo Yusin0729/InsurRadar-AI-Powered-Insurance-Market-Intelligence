@@ -130,19 +130,48 @@ def render_rate_compare(data):
         if not rows:
             st.info("目前沒有宣告利率資料。")
             return
-        valued = [dict(row, 標示=format_rate(row["宣告利率"])) for row in rows if row["宣告利率"] is not None]
-        base = alt.Chart(alt.Data(values=valued)).encode(
-            y=alt.Y("商品:N", sort=None, title=None, axis=alt.Axis(labelLimit=220)),
-            x=alt.X("宣告利率:Q", title="宣告利率（%）", scale=alt.Scale(zero=True)),
-            tooltip=["保險公司:N", "商品:N", alt.Tooltip("標示:N", title="宣告利率")],
-        )
-        bars = base.mark_bar(cornerRadiusEnd=4, color=BRAND_GREENS[0])
-        labels = base.mark_text(align="left", dx=4, color="#172B24").encode(text="標示:N")
-        st.altair_chart(readable((bars + labels).properties(height=max(140, 40 * len(valued)))), width="stretch",
-                        alt=f"{month} 各商品宣告利率橫條圖，依商品原順序排列，非排名")
+        valued = [row for row in rows if row["宣告利率"] is not None]
+        if valued:
+            render_rate_dots(month, valued)
         missing = [row["商品"] for row in rows if row["宣告利率"] is None]
         if missing:
             st.caption("本月資料不足（不沿用前月）：" + "、".join(missing))
+
+
+def render_rate_dots(month, valued):
+    """點圖：各商品一列，灰色軌道＋圓點；橫軸只涵蓋實際數值範圍，讓差距看得出來。
+
+    圓點不像長條有「從零起算的長度」，非零起點不會誇大比例；最高值以品牌主色標示，其餘用淡色。
+    """
+    values = [row["宣告利率"] for row in valued]
+    low, high = min(values), max(values)
+    padding = max((high - low) * 0.25, 0.1)
+    domain = [low - padding, high + padding * 1.6]  # 右側多留空間給數值標籤，避免被切掉
+    data = [dict(row, 標示=format_rate(row["宣告利率"]), 起點=domain[0], 終點=domain[1],
+                 本月最高="本月最高" if row["宣告利率"] == high else "其他")
+            for row in valued]
+    base = alt.Chart(alt.Data(values=data)).encode(
+        y=alt.Y("商品:N", sort=None, title=None, axis=alt.Axis(labelLimit=240, domain=False, ticks=False)),
+    )
+    x_scale = alt.Scale(domain=domain, zero=False, nice=False)
+    track = base.mark_rule(color="#E6EEE9", strokeWidth=6, strokeCap="round").encode(
+        x=alt.X("起點:Q", scale=x_scale, title="宣告利率（%）｜橫軸未從 0 開始", axis=alt.Axis(format=".2f")),
+        x2="終點:Q")
+    color = alt.Color("本月最高:N", legend=None,
+                      scale=alt.Scale(domain=["本月最高", "其他"], range=[BRAND_GREENS[0], "#9BC7B3"]))
+    tooltip = ["保險公司:N", "商品:N", alt.Tooltip("標示:N", title="宣告利率")]
+    dots = base.mark_circle(size=170, opacity=1).encode(
+        x=alt.X("宣告利率:Q", scale=x_scale), color=color, tooltip=tooltip)
+    # 數值標籤需維持文字對比：最高值用主色，其餘用次要文字色（不用淡綠）。
+    label_color = alt.Color("本月最高:N", legend=None,
+                            scale=alt.Scale(domain=["本月最高", "其他"], range=[BRAND_GREENS[0], "#5B7268"]))
+    labels = base.mark_text(align="left", dx=12, fontWeight="bold").encode(
+        x=alt.X("宣告利率:Q", scale=x_scale), text="標示:N", color=label_color)
+    chart = (track + dots + labels).properties(height=max(140, 40 * len(data)))
+    st.altair_chart(readable(chart), width="stretch",
+                    alt=f"{month} 各商品宣告利率點圖，依商品原順序排列，非排名；深綠為本月最高值")
+    leaders = "、".join(row["商品"] for row in valued if row["宣告利率"] == high)
+    st.caption(f"深綠圓點為本月最高：{leaders} {format_rate(high)}；高低差請以數值為準。")
 
 
 def render_insights(dataset, data):

@@ -114,13 +114,23 @@ def trend_chart(trend, all_series):
     return (line + points).properties(height=420, padding={"top": 28, "left": 5, "right": 5, "bottom": 5})
 
 
+def valued_periods(trend):
+    """有實際數值的月份集合；缺值月份不計入。"""
+    return {point["period_month"] for item in trend["series"] for point in item["points"]
+            if point["rate_percent"] is not None}
+
+
+def rate_period_count(dataset, product_ids=None):
+    """指定範圍內有宣告利率數值的月份數；少於兩期時無法畫走勢。"""
+    return len(valued_periods(get_rate_trend(dataset, product_ids=product_ids)))
+
+
 def render_rate_trend(dataset, product_ids=None):
     """資料少於兩期時只顯示提示並回傳 False。"""
     trend = get_rate_trend(dataset, product_ids=product_ids)
     trend["series"] = [item for item in trend["series"]
                        if any(point["rate_percent"] is not None for point in item["points"])]
-    periods = {point["period_month"] for item in trend["series"] for point in item["points"]
-               if point["rate_percent"] is not None}
+    periods = valued_periods(trend)
     if len(periods) < 2:
         st.info(f"目前範圍只有 {len(periods)} 期宣告利率數值" + (f"（{next(iter(periods))}）" if periods else "")
                 + "，至少需要兩期才能顯示走勢與月增減。")

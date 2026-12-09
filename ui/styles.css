@@ -126,48 +126,37 @@
     width: auto !important;
     min-width: fit-content !important;
 }
-/* 網格等高：欄 → 欄內區塊 → 外框包裝 → 卡片，逐層撐滿同一列最高的卡片。 */
-/* 適用 KPI 列與所有 key 以 grid_ 開頭的網格容器（各頁共用）。 */
-/* 網格欄列可能直接位於容器下，或多包一層 stLayoutWrapper，兩種結構都涵蓋。 */
+/* KPI 列等高：欄 → 欄內區塊 → 外框包裝 → 卡片，逐層撐滿同一列最高的卡片。 */
+/* 欄列可能直接位於容器下，或多包一層 stLayoutWrapper，兩種結構都涵蓋。
+   區塊卡（grid_ 網格）不強制等高：各自依內容高度，避免較短的卡片出現大片空白。 */
 .st-key-kpis > [data-testid="stHorizontalBlock"],
-.st-key-kpis > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
-[class*="st-key-grid_"] > [data-testid="stHorizontalBlock"],
-[class*="st-key-grid_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+.st-key-kpis > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
     align-items: stretch;
 }
-.st-key-kpis [data-testid="stColumn"],
-[class*="st-key-grid_"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
-[class*="st-key-grid_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+.st-key-kpis [data-testid="stColumn"] {
     display: flex;
     flex-direction: column;
 }
 .st-key-kpis [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
-[class*="st-key-grid_"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
-[class*="st-key-grid_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+.st-key-kpis [data-testid="stLayoutWrapper"]:has(> [class*="st-key-kpi_card_"]) {
     flex: 1 1 auto;
 }
-/* 欄內只有一張卡時撐滿欄高；同欄多張卡則維持內容高度，避免小卡被拉出大片空白。 */
-.st-key-kpis [data-testid="stLayoutWrapper"]:has(> [class*="st-key-kpi_card_"]),
-[class*="st-key-grid_"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"]
-    > [data-testid="stLayoutWrapper"]:only-child:has(> [class*="st-key-section_"]) {
-    flex: 1 1 auto;
-}
-[class*="st-key-kpi_card_"],
-[class*="st-key-grid_"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"]
-    > [data-testid="stLayoutWrapper"] > [class*="st-key-section_"] { height: 100%; }
+[class*="st-key-kpi_card_"] { height: 100%; }
 /* KPI 說明文字固定貼齊卡片底部。 */
 [class*="st-key-kpi_card_"] > [data-testid="stElementContainer"]:last-child { margin-top: auto; }
 [class*="st-key-grid_"] { container-type: inline-size; }
 /* 側邊欄：資料狀態與匯出移到底部，與上方導覽分開。 */
 [data-testid="stSidebarContent"] { display: flex; flex-direction: column; }
 [data-testid="stSidebarUserContent"] { margin-top: auto; }
-/* 區塊內的項目卡（利率異動、商品詳情）：以淺底分區、不加框線與陰影，與外層白卡區分層次。 */
-[class*="st-key-news_card_"], [class*="st-key-rate_change_card_"], .st-key-product_detail {
+/* 區塊內的項目卡（利率異動、商品詳情）與情報摘要：以淺底分區、不加框線與陰影，與外層白卡區分層次。 */
+[class*="st-key-news_summary_"], [class*="st-key-rate_change_card_"], .st-key-product_detail {
     background: #f4f8f5;
     border: none;
     border-radius: 12px;
     box-shadow: none;
 }
+[class*="st-key-news_summary_"] { padding: 0.6rem 0.85rem; }
+[class*="st-key-news_summary_"] ol { margin-bottom: 0; }
 .st-key-evidence_excerpt { background: #fff; border-radius: 12px; }
 .st-key-evidence_excerpt { border-left: 4px solid #008a66; }
 /* 並排比較表：列名（項目）不換行，避免被擠成直排。 */

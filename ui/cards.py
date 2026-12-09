@@ -1,4 +1,4 @@
-"""觀察與待追查事項共用卡片、狀態標籤與日期格式（總覽與助手頁）；外部套件：streamlit。"""
+"""觀察、待追查與情報共用的清單列、狀態標籤與日期格式（各頁共用）；外部套件：streamlit。"""
 
 from datetime import datetime
 
@@ -102,14 +102,25 @@ def render_share_list(rows):
         st.progress(count / peak)
 
 
-def list_row(key, title, badges, draw_action):
-    """精簡清單列：左側標題與狀態標籤，右側操作按鈕；呼叫端於 with 內接著放詳細內容。"""
+def meta_line(items):
+    """資訊列：(Material 圖示名, 文字) 排成一行，例如發布者與時間；空值略過。"""
+    return "　".join(f":material/{icon}: {text}" for icon, text in items if text)
+
+
+def list_row(key, title, badges, draw_action, meta=None):
+    """全站統一的清單列（觀察、待追查、情報）。
+
+    固定閱讀路線：標題 → 狀態標籤 → 資訊列（可省略），操作按鈕固定在右上；
+    呼叫端於 with 內接著放詳細內容（摘要、全文等）。
+    """
     row = st.container(key=key)
     with row:
-        text, action = st.columns([4, 1], vertical_alignment="center")
+        text, action = st.columns([4, 1], vertical_alignment="top")
         # 標題與標籤分成兩個元素，避免放大字級後標籤底色壓到上下行。
         text.markdown(f"**{title}**")
         text.markdown(badge_line(badges))
+        if meta:
+            text.caption(meta_line(meta))
         with action:
             draw_action()
     return row
@@ -136,10 +147,13 @@ def render_insight_row(dataset, insight, *, source_kind="insight", row_key="insi
     status = validate_insight_evidence(insight, dataset)
     tech = show_tech_details()
     badges = insight_badges(status) if tech else [primary_insight_badge(status)]
+    product_count = len(insight["product_ids"])
+    meta = [("inventory_2", f"關聯 {product_count} 項商品" if product_count else "全市場觀察"),
+            ("description", f"引用 {len(insight['evidence_ids'])} 筆來源")]
     with list_row(f"{row_key}_{insight['insight_id']}", insight["title"], badges,
                   lambda: evidence_button(dataset, insight["evidence_ids"], source_kind=source_kind,
-                                          source_id=insight["insight_id"], label="證據")):
-        with st.expander("全文與追溯" if tech else "查看全文"):
+                                          source_id=insight["insight_id"], label="證據"), meta=meta):
+        with st.expander("查看全文與追溯" if tech else "查看全文"):
             st.write(insight["statement"])
             if not tech:
                 if status["is_mock"]:
@@ -174,7 +188,7 @@ def render_investigations(dataset, investigations):
                       lambda item=item: evidence_button(
                           dataset, item["evidence_ids"], source_kind="investigation",
                           source_id=item["investigation_id"], label="證據")):
-            with st.expander("原因與建議處理"):
+            with st.expander("查看原因與建議"):
                 st.write(item["reason"])
                 st.write("建議處理：" + item["suggested_action"])
                 if show_tech_details():

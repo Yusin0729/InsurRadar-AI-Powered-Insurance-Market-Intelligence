@@ -68,7 +68,7 @@ def dashboard_data(dataset):
 
 
 def ordered_news(news):
-    """只依真實存在的發佈時間排序，未知日期另外展示。"""
+    """只依真實存在的發布時間排序，未知日期另外展示。"""
     dated = sorted((item for item in news if item["published_at"] is not None),
                    key=lambda item: datetime.fromisoformat(item["published_at"].upper()), reverse=True)
     undated = [item for item in news if item["published_at"] is None]
@@ -208,17 +208,58 @@ def render_insights(dataset, data):
                         st.code(json.dumps(rej["raw_item"], ensure_ascii=False, indent=2), language="json")
 
 
-def render_news_row(dataset, item):
+def render_news_summary(item):
+    if not item["summary_points"]:
+        st.info("新聞摘要待補。")
+    st.markdown("\n".join(f"{position}. {point['text']}"
+                          for position, point in enumerate(item["summary_points"], 1)))
+
+
+def render_news_links(dataset, item, companies, products):
+    """市場情報頁的關聯與原文連結；技術細節模式另列逐條摘要引用與 ID。"""
+    if not show_tech_details():
+        related = "、".join(companies.get(cid, cid) for cid in item["company_ids"])
+        if related:
+            st.caption(f"相關公司：{related}")
+        if item["source_url"]:
+            st.link_button("開啟原文", item["source_url"], icon=":material/open_in_new:")
+        return
+    with st.expander("查看引用與關聯"):
+        for position, point in enumerate(item["summary_points"], 1):
+            st.caption(f"摘要 {position} 引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
+            evidence_button(dataset, point["evidence_ids"], source_kind="news_summary",
+                            source_id=f"{item['news_id']}_{position}", label=f"摘要 {position} 證據")
+        st.caption(f"情報 ID：{item['news_id']}")
+        st.caption("相關公司：" + ("、".join(companies.get(cid, cid) for cid in item["company_ids"])
+                                   or "未提供公司關聯"))
+        st.write("相關商品：" + ("、".join(products.get(pid, pid) for pid in item["product_ids"])
+                                 or "未提供商品關聯"))
+        st.caption("情報引用：" + ("、".join(item["evidence_ids"]) or "未提供引用"))
+    if item["source_url"]:
+        st.link_button("開啟原文", item["source_url"], icon=":material/open_in_new:")
+    else:
+        st.caption("新聞來源網址待補；可透過證據檢視已有來源資訊。")
+
+
+def render_news_row(dataset, item, *, companies=None, products=None):
+    """總覽與市場情報共用的情報列：分類標籤、發布者與時間資訊列、右上「來源」按鈕。
+
+    傳入 companies／products（市場情報頁）時摘要直接以淺底區塊展開並附關聯；
+    否則（總覽）摘要收在「查看摘要」。
+    """
     badges = [(CATEGORY_LABELS[item["category"]], "blue")]
+    meta = [("apartment", item["publisher"] or "發布者待補"),
+            ("schedule", format_datetime(item["published_at"], "發布日期待確認"))]
     with list_row(f"news_row_{item['news_id']}", item["title"], badges,
                   lambda: evidence_button(dataset, item["evidence_ids"], source_kind="news",
-                                          source_id=item["news_id"], label="來源")):
-        st.caption(f"{item['publisher'] or '發布者待補'}｜{format_datetime(item['published_at'], '發佈日期待確認')}")
-        with st.expander("摘要"):
-            for position, point in enumerate(item["summary_points"], 1):
-                st.write(f"{position}. {point['text']}")
-                if show_tech_details():
-                    st.caption("引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
+                                          source_id=item["news_id"], label="來源"), meta=meta):
+        if companies is None:
+            with st.expander("查看摘要"):
+                render_news_summary(item)
+            return
+        with st.container(key=f"news_summary_{item['news_id']}"):
+            render_news_summary(item)
+        render_news_links(dataset, item, companies, products)
 
 
 def render_news(dataset, data):
@@ -233,7 +274,7 @@ def render_news(dataset, data):
         for item in dated[:5]:
             render_news_row(dataset, item)
         if undated:
-            st.caption(f"發佈日期待確認（{len(undated)} 則）")
+            st.caption(f"發布日期待確認（{len(undated)} 則）")
             for item in undated:
                 render_news_row(dataset, item)
 

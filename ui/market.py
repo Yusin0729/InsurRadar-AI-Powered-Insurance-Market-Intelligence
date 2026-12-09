@@ -7,8 +7,7 @@ import streamlit as st
 from services.data_service import get_news, get_products
 from ui.cards import badge_line, format_datetime, render_kpi_cards, render_share_list, section_card
 from ui.common import render_page_header
-from ui.dashboard import CATEGORY_LABELS, ordered_news
-from ui.evidence import evidence_button
+from ui.dashboard import CATEGORY_LABELS, ordered_news, render_news_row
 from ui.rates import render_rate_section
 from ui.view_mode import show_tech_details
 
@@ -88,47 +87,6 @@ def render_market_filters(products):
             st.button("重設情報篩選", key="market_reset", on_click=reset_market_filters)
 
 
-def render_market_card(dataset, item, companies, products):
-    with st.container(border=True, key=f"news_card_{item['news_id']}"):
-        st.markdown(f":blue-badge[{CATEGORY_LABELS[item['category']]}] **{item['title']}**")
-        st.caption(f"{item['publisher'] or '發布者待補'}｜{format_datetime(item['published_at'], '發布日期待確認')}")
-        if not item["summary_points"]:
-            st.info("新聞摘要待補。")
-        st.markdown("\n".join(f"{position}. {point['text']}"
-                              for position, point in enumerate(item["summary_points"], 1)))
-        if not show_tech_details():
-            # 一般模式：只列相關公司名稱與一組來源按鈕，不顯示 ID 與逐條引用。
-            related = "、".join(companies.get(cid, cid) for cid in item["company_ids"])
-            if related:
-                st.caption(f"相關公司：{related}")
-            source, link = st.columns([1, 1])
-            with source:
-                evidence_button(dataset, item["evidence_ids"], source_kind="news",
-                                source_id=item["news_id"], label="檢視來源")
-            if item["source_url"]:
-                link.link_button("開啟新聞原文", item["source_url"])
-            return
-        with st.expander("引用與關聯"):
-            for position, point in enumerate(item["summary_points"], 1):
-                st.caption(f"摘要 {position} 引用：" + ("、".join(point["evidence_ids"]) or "未提供引用"))
-                evidence_button(dataset, point["evidence_ids"], source_kind="news_summary",
-                                source_id=f"{item['news_id']}_{position}", label=f"檢視摘要 {position} 證據")
-            st.caption(f"情報 ID：{item['news_id']}")
-            st.caption("相關公司：" + ("、".join(companies.get(cid, cid) for cid in item["company_ids"])
-                                       or "未提供公司關聯"))
-            st.write("相關商品：" + ("、".join(products.get(pid, pid) for pid in item["product_ids"])
-                                     or "未提供商品關聯"))
-            st.caption("情報引用：" + ("、".join(item["evidence_ids"]) or "未提供引用"))
-        source, link = st.columns([1, 1])
-        with source:
-            evidence_button(dataset, item["evidence_ids"], source_kind="news",
-                            source_id=item["news_id"], label="檢視情報來源")
-        if item["source_url"]:
-            link.link_button("開啟新聞來源網址", item["source_url"])
-        else:
-            st.caption("新聞來源網址待補；可透過證據檢視已有來源資訊。")
-
-
 def render_market(dataset):
     tech = show_tech_details()
     render_page_header(dataset, "市場情報追蹤",
@@ -168,11 +126,11 @@ def render_market(dataset):
         if dated:
             with section_card("市場情報", "market_news", summary):
                 for item in dated:
-                    render_market_card(dataset, item, companies, names)
+                    render_news_row(dataset, item, companies=companies, products=names)
         if undated:
             with section_card("發布日期待確認", "market_undated", None if dated else summary):
                 for item in undated:
-                    render_market_card(dataset, item, companies, names)
+                    render_news_row(dataset, item, companies=companies, products=names)
     with side_col:
         with section_card("分類分布", "market_categories", "符合條件情報的分類則數"):
             render_share_list(Counter(CATEGORY_LABELS[item["category"]] for item in news).most_common())
